@@ -22,6 +22,9 @@ each other:
 A second transaction signs with the five hash types the first one does
 not use: SIGHASH_NONE, SIGHASH_SINGLE and the three ANYONECANPAY forms.
 
+A third transaction spends a 0xfa leaf whose script is OP_RETURN, at
+depth 1, so the spend is valid only if the leaf is not executed.
+
 Usage: test/functional/tool_p2mr_spend_vectors.py [output.json]
 """
 
@@ -191,9 +194,17 @@ def main():
     mixed_tree = mixed_vec["given"]["scriptTree"]
     t_mixed = Tree(mixed_tree)
 
+    # Leaf 0 has the unknown version 0xfa and the script OP_RETURN, which
+    # fails if executed. The sibling puts leaf 0 at depth 1, because a
+    # depth-0 spend skips execution whatever the leaf version.
+    unknown_leaf = [{"id": 0, "script": "6a", "leafVersion": 0xfa},
+                    checksig_leaf(1, key[1])]
+    t_unknown = Tree(unknown_leaf)
+
     # A comb-shaped tree whose deepest leaf sits at depth 128: its control
     # block is 1 + 32*128 = 4097 bytes, the maximum. Pins the accepting
-    # side of the depth limit (the rejecting side is an invalid vector).
+    # side of the depth limit. The rejecting side is the same tree one
+    # level deeper, in p2mr_spend_control_block_too_deep.
     deep_tree = checksig_leaf(0, key[2])
     for n in range(1, 129):
         deep_tree = [deep_tree,
@@ -255,6 +266,15 @@ def main():
          None,
          "three-leaf tree, depth-2 leaf, SIGHASH_ALL|ANYONECANPAY: commits "
          "to every output and to this input alone"),
+    ]
+
+    # The third is one tx with one input, spent through the 0xfa leaf whose
+    # script is OP_RETURN. The first group already spends a 0xfa leaf, but
+    # its script would succeed if it were run as tapscript.
+    unknown_version_spends = [
+        (t_unknown, unknown_leaf, 0, None, None, None,
+         "unknown leaf version 0xfa at depth 1 whose script is OP_RETURN, "
+         "so the spend is valid only if the script is not executed"),
     ]
 
     def out_script(n):
@@ -341,6 +361,8 @@ def main():
         spending_group(hash_type_spends, len(spends), 2,
                        [0xffffffff, 0xfffffffe, 0xfffffffd, 0xfffffffc,
                         0xfffffffb]),
+        spending_group(unknown_version_spends,
+                       len(spends) + len(hash_type_spends), 1),
     ]
 
     # ---- invalid spends: one single-input tx each -------------------------
@@ -401,11 +423,30 @@ def main():
                  "annex with fewer than two remaining witness elements",
                  "with exactly two elements the last may not start with 0x50")
 
-    invalid_case("p2mr_spend_control_block_too_deep", t_two,
-                 [sig, script, control[:1] + bytes(32 * 129)],
+    # One more level on top of the first group's depth-128 tree puts its
+    # leaf 0 at depth 129. The Merkle path reaches the witness program and
+    # the signature is valid, so the depth limit is the only rule the spend
+    # breaks.
+    deeper_tree = [deep_tree,
+                   {"id": 129, "script": "51", "leafVersion": LEAF_VERSION_TAPSCRIPT}]
+    t_deeper = Tree(deeper_tree)
+    deep_script, deep_version = t_deeper.leaf_script(0)
+    deep_control = t_deeper.control_block(0)
+    assert len(deep_control) == 1 + 32 * 129
+    deep_msg = TaprootSignatureMsg(base_tx,
+                                   [CTxOut(100000, t_deeper.script_pubkey)],
+                                   SIGHASH_DEFAULT, 0, scriptpath=True,
+                                   leaf_script=deep_script,
+                                   leaf_ver=deep_version,
+                                   codeseparator_pos=0xFFFFFFFF)
+    deep_sig = sign_schnorr(key[2], TaggedHash("TapSighash", deep_msg))
+    invalid_case("p2mr_spend_control_block_too_deep", t_deeper,
+                 [deep_sig, deep_script, deep_control],
                  "invalid control block size",
-                 "a Merkle path of 129 elements exceeds the maximum depth "
-                 "of 128")
+                 "the depth-128 tree of the first group with one more level "
+                 "on top, spent through leaf 0 at depth 129; the Merkle path "
+                 "reaches the witness program and the signature is valid, so "
+                 "only the maximum depth of 128 rejects it")
 
     invalid_case("p2mr_spend_empty_witness", t_two,
                  [],
@@ -423,8 +464,13 @@ def main():
                  "control block length must be 1 + 32*m: 34 bytes is not")
 
     # 0x80 alone is ANYONECANPAY with no output type, which BIP 341 does not
-    # define. The signature is over the message the BIP 341 rules would
-    # build for it, so nothing but the hash type check can reject it.
+    # define. The signature is over the message TaprootSignatureMsg builds
+    # for 0x80. That function adds sha_outputs only for SIGHASH_ALL, as
+    # SignatureHashSchnorr does, so the message has none. Without the hash
+    # type check, Bitcoin Core accepts this spend. Applied to 0x80, the
+    # SigMsg steps of BIP 341 would include sha_outputs, since 0x80 & 3 is
+    # neither SIGHASH_NONE nor SIGHASH_SINGLE, and an implementation that
+    # follows them rejects this spend by the signature as well.
     msg = TaprootSignatureMsg(base_tx, base_spent, SIGHASH_ANYONECANPAY, 0,
                               scriptpath=True, leaf_script=script,
                               leaf_ver=version,
@@ -434,9 +480,14 @@ def main():
     invalid_case("p2mr_spend_undefined_hash_type", t_two,
                  [sig_0x80, script, control],
                  "invalid hash type",
-                 "0x80 is not a defined hash type; signed over the message "
-                 "BIP 341 would build for it, so only the hash type check "
-                 "rejects it")
+                 "0x80 is not a defined hash type. The signature is over the "
+                 "message TaprootSignatureMsg in Bitcoin Core's test framework "
+                 "builds for 0x80, which has no sha_outputs, so an "
+                 "implementation that builds the same message can reject this "
+                 "spend only by the hash type check. Applied to 0x80, the "
+                 "SigMsg steps of BIP 341 would include sha_outputs, and an "
+                 "implementation that follows them also rejects this spend by "
+                 "the signature")
 
     # ---- write ------------------------------------------------------------
     doc = {
