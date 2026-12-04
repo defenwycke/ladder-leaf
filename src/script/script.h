@@ -210,6 +210,9 @@ enum opcodetype
     // Opcode added by BIP 342 (Tapscript)
     OP_CHECKSIGADD = 0xba,
 
+    // PLACEHOLDER for the post-quantum checksig Bitcoin adopts (P2MR tapscript only; OP_SUCCESS elsewhere)
+    OP_CHECKSIG_PQ = 0xd0,
+
     OP_INVALIDOPCODE = 0xff,
 };
 

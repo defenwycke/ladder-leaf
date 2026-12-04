@@ -151,6 +151,14 @@ enum class script_verify_flag_name : uint8_t {
     // applies this flag on regtest; see GetBlockScriptFlags().
     SCRIPT_VERIFY_P2MR,
 
+    // PLACEHOLDER for the post-quantum checksig Bitcoin adopts: OP_CHECKSIG_PQ in P2MR tapscript.
+    // Applied with SCRIPT_VERIFY_P2MR, on regtest only; see GetBlockScriptFlags().
+    SCRIPT_VERIFY_PQSIG,
+
+    // PLACEHOLDER: also OP_CHECKSIG_PQ in Taproot (v1) tapscript leaves, as a stand-in for P2TRv2's
+    // post-quantum leaves. Regtest with -test=pqtaproot only.
+    SCRIPT_VERIFY_PQSIG_TAPROOT,
+
     // Constants to point to the highest flag in use. Add new flags above this line.
     //
     SCRIPT_VERIFY_END_MARKER
@@ -237,6 +245,11 @@ struct ScriptExecutionData
 
     //! The hash of the corresponding output
     std::optional<uint256> m_output_hash;
+
+    //! PLACEHOLDER: this tapscript leaf may use OP_CHECKSIG_PQ (P2MR, or Taproot under SCRIPT_VERIFY_PQSIG_TAPROOT).
+    bool m_pq_leaf = false;
+    //! PLACEHOLDER: this leaf is exactly <pubkey> OP_CHECKSIG_PQ.
+    bool m_pq_template = false;
 };
 
 /** Signature hash sizes */
@@ -256,6 +269,13 @@ inline constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + T
 // followed by the Merkle path.
 inline constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
 inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
+
+/** PLACEHOLDER post-quantum checksig constants. */
+//! Size limit for the single witness element of a <pubkey> OP_CHECKSIG_PQ leaf, for any key type
+//! (so future key types can carry large signatures too).
+inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 32 + 7856 + 3072;
+//! Validation weight per non-empty OP_CHECKSIG_PQ with a known key type. Placeholder.
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SIGOP = 1000;
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
 extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
@@ -292,6 +312,12 @@ public:
     }
 
     virtual bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
+    {
+        return false;
+    }
+
+    //! PLACEHOLDER post-quantum signature check (32-byte key).
+    virtual bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
     {
         return false;
     }
@@ -335,12 +361,14 @@ private:
 protected:
     virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;
     virtual bool VerifySchnorrSignature(std::span<const unsigned char> sig, const XOnlyPubKey& pubkey, const uint256& sighash) const;
+    virtual bool VerifyPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const;
 
 public:
     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(nullptr) {}
     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
     bool CheckSequence(const CScriptNum& nSequence) const override;
 };
@@ -365,6 +393,12 @@ public:
     {
         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
     }
+
+    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    {
+        return m_checker.CheckPQSignature(sig, pubkey, execdata, serror);
+    }
+
 
     bool CheckLockTime(const CScriptNum& nLockTime) const override
     {

@@ -25,6 +25,8 @@ if (ENABLE_IPC AND NOT WITH_EXTERNAL_LIBMULTIPROCESS)
 endif()
 include(../cmake/secp256k1.cmake)
 add_secp256k1(secp256k1)
+# PLACEHOLDER post-quantum checksig: vendored SLH-DSA (FIPS 205).
+add_subdirectory(crypto/slhdsa)
 
 # Set top-level target output locations.
 if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
@@ -75,6 +77,7 @@ add_library(bitcoin_consensus STATIC EXCLUDE_FROM_ALL
   primitives/transaction.cpp
   pubkey.cpp
   script/interpreter.cpp
+  script/pqsig.cpp
   script/script.cpp
   script/script_error.cpp
   uint256.cpp
@@ -84,6 +87,7 @@ target_link_libraries(bitcoin_consensus
     core_interface
     bitcoin_crypto
     secp256k1
+    slhdsa
 )
 
 if(WITH_ZMQ)

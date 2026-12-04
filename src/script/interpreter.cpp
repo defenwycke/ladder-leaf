@@ -10,6 +10,7 @@
 #include <crypto/sha256.h>
 #include <prevector.h>
 #include <pubkey.h>
+#include <script/pqsig.h>
 #include <script/script.h>
 #include <serialize.h>
 #include <span.h>
@@ -412,6 +413,22 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
         break;
     }
     assert(false);
+}
+
+/** OP_CHECKSIG_PQ's signature check, following BIP342's EvalChecksigTapscript: empty signature
+ *  = false; validation weight per non-empty signature; unknown public key types succeed (the
+ *  upgrade hook for new key types). */
+static bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptExecutionData& execdata, ScriptError* serror)
+{
+    if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_PQ_PUBKEY_SIZE);
+    if (sig.empty()) return true;
+    assert(execdata.m_validation_weight_left_init);
+    const bool known{pubkey.size() == 32};
+    execdata.m_validation_weight_left -= known ? VALIDATION_WEIGHT_PER_PQ_SIGOP : VALIDATION_WEIGHT_PER_SIGOP_PASSED;
+    if (execdata.m_validation_weight_left < 0) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
+    if (known) return checker.CheckPQSignature(sig, pubkey, execdata, serror);
+    if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
+    return true;
 }
 
 bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
@@ -1224,6 +1241,25 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 }
                 break;
 
+                // PLACEHOLDER for the post-quantum checksig Bitcoin adopts, modelled on BIP342's
+                // OP_CHECKSIG. Reached only in P2MR (or stand-in Taproot) tapscript with SCRIPT_VERIFY_PQSIG;
+                // everywhere else this byte is OP_SUCCESS (handled before execution) or a bad opcode.
+                case OP_CHECKSIG_PQ:
+                {
+                    if (sigversion != SigVersion::TAPSCRIPT || !execdata.m_pq_leaf || !(flags & SCRIPT_VERIFY_PQSIG)) {
+                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+                    }
+                    // (sig pubkey -- bool)
+                    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    const valtype& sig = stacktop(-2);
+                    const valtype& pubkey = stacktop(-1);
+                    if (!CheckPQSignature(sig, pubkey, flags, checker, execdata, serror)) return false;
+                    popstack(stack);
+                    popstack(stack);
+                    stack.push_back(sig.empty() ? vchFalse : vchTrue);
+                }
+                break;
+
                 default:
                     return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
             }
@@ -1757,6 +1793,26 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    // PLACEHOLDER: an SLH-DSA-SHA2-128s signature of the BIP342 message (SIGHASH_DEFAULT).
+    if (sig.size() != pqsig::SLHDSA_128S_SIG_SIZE) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    uint256 sighash;
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, SIGHASH_DEFAULT, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
+        return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    }
+    if (!VerifyPQSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    return true;
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::VerifyPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
+{
+    return pqsig::VerifySLHDSA128s(pubkey, sig, sighash);
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
 {
     // There are two kinds of nLockTime: lock-by-blockheight
@@ -1847,6 +1903,8 @@ template class GenericTransactionSignatureChecker<CMutableTransaction>;
 static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, const CScript& exec_script, script_verify_flags flags, SigVersion sigversion, const BaseSignatureChecker& checker, ScriptExecutionData& execdata, ScriptError* serror)
 {
     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
+    // PLACEHOLDER (post-quantum checksig): leaves using OP_CHECKSIG_PQ were OP_SUCCESS before.
+    bool uses_pq_opcode{false};
 
     if (sigversion == SigVersion::TAPSCRIPT) {
         // OP_SUCCESSx processing overrides everything, including stack element size limits
@@ -1858,6 +1916,10 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
             }
             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
+            if (opcode == OP_CHECKSIG_PQ && execdata.m_pq_leaf && (flags & SCRIPT_VERIFY_PQSIG)) {
+                uses_pq_opcode = true;
+                continue;
+            }
             if (IsOpSuccess(opcode)) {
                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
@@ -1870,9 +1932,14 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
         if (stack.size() > MAX_STACK_SIZE) return set_error(serror, SCRIPT_ERR_STACK_SIZE);
     }
 
-    // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
+    // PLACEHOLDER (post-quantum checksig): only the single witness element of the leaf
+    // <pubkey> OP_CHECKSIG_PQ, the signature, may exceed MAX_SCRIPT_ELEMENT_SIZE, whatever the key
+    // type; that leaf has no opcode that could hash or copy it.
+    execdata.m_pq_template = uses_pq_opcode && exec_script.size() >= 3 && exec_script[0] >= 1 && exec_script[0] <= 75 &&
+        exec_script.size() == size_t{exec_script[0]} + 2 && exec_script.back() == OP_CHECKSIG_PQ;
+    const size_t max_element_size{execdata.m_pq_template && stack.size() == 1 ? MAX_PQ_WITNESS_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
     for (const valtype& elem : stack) {
-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
     }
 
     // Run the script interpreter.
@@ -2005,6 +2072,9 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             execdata.m_tapleaf_hash_init = true;
             if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
                 // Tapscript (leaf version 0xc0)
+                if (flags & SCRIPT_VERIFY_PQSIG_TAPROOT) { // stand-in for P2TRv2's post-quantum leaves
+                    execdata.m_pq_leaf = true;
+                }
                 exec_script = CScript(script.begin(), script.end());
                 execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
                 execdata.m_validation_weight_left_init = true;
@@ -2057,6 +2127,7 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
         if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
         if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
             // Tapscript (leaf version 0xc0), executed under BIP342 rules
+            execdata.m_pq_leaf = true;
             exec_script = CScript(script.begin(), script.end());
             execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
             execdata.m_validation_weight_left_init = true;
@@ -2267,6 +2338,8 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(CONST_SCRIPTCODE),
         FLAG_NAME(TAPROOT),
         FLAG_NAME(P2MR),
+        FLAG_NAME(PQSIG),
+        FLAG_NAME(PQSIG_TAPROOT),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),

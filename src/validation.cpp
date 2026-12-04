@@ -1133,7 +1133,8 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     const CTransaction& tx = *ws.m_ptx;
     TxValidationState& state = ws.m_state;
 
-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (m_active_chainstate.m_chainman.GetConsensus().pq_taproot) scriptVerifyFlags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -2268,6 +2269,8 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     // are enforced in block validation only on regtest.
     if (chainman.GetParams().GetChainType() == ChainType::REGTEST) {
         flags |= SCRIPT_VERIFY_P2MR;
+        flags |= SCRIPT_VERIFY_PQSIG; // placeholder post-quantum checksig, regtest only like P2MR
+        if (consensusparams.pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
     }
 
     // Enforce the DERSIG (BIP66) rule

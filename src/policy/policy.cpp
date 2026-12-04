@@ -14,6 +14,7 @@
 #include <policy/feerate.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
+#include <script/pqsig.h>
 #include <script/script.h>
 #include <script/solver.h>
 #include <serialize.h>
@@ -262,6 +263,22 @@ TxValidationState ValidateInputsStandardness(const CTransaction& tx, const CCoin
     return state;
 }
 
+/** Tapscript stack item size limit. The single item of a <pubkey> OP_CHECKSIG_PQ leaf may be a
+ *  post-quantum signature of exactly the expected size: 7,856 bytes for a 32-byte key (PLACEHOLDER).
+ *  Every other item keeps the normal limit. In a Taproot leaf the opcode is OP_SUCCESS
+ *  (non-standard) unless -test=pqtaproot is set. */
+static bool TapscriptStackItemsStandard(std::span<const unsigned char> script_bytes, std::span<const std::vector<unsigned char>> stack, size_t n_inputs)
+{
+    if (stack.size() == 1 && script_bytes.size() >= 3 && script_bytes.back() == OP_CHECKSIG_PQ && script_bytes.size() == size_t{script_bytes[0]} + 2) {
+        const size_t size{stack[0].size()};
+        if (script_bytes[0] == 32 && size == pqsig::SLHDSA_128S_SIG_SIZE) return true;
+    }
+    for (const auto& item : stack) {
+        if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
+    }
+    return true;
+}
+
 bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
 {
     if (tx.IsCoinBase())
@@ -331,13 +348,11 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
             if (stack.size() >= 2) {
                 // Script path spend (2 or more stack elements after removing optional annex)
                 const auto& control_block = SpanPopBack(stack);
-                SpanPopBack(stack); // Ignore script
+                const auto& script_bytes = SpanPopBack(stack);
                 if (control_block.empty()) return false; // Empty control block is invalid
                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
                     // Leaf version 0xc0 (aka Tapscript, see BIP 342)
-                    for (const auto& item : stack) {
-                        if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
-                    }
+                    if (!TapscriptStackItemsStandard(script_bytes, stack, tx.vin.size())) return false;
                 }
             } else if (stack.size() == 1) {
                 // Key path spend (1 stack element after removing optional annex)
@@ -361,13 +376,11 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
             if (stack.size() >= 2) {
                 // Script path spend (the only kind of P2MR spend)
                 const auto& control_block = SpanPopBack(stack);
-                SpanPopBack(stack); // Ignore script
+                const auto& script_bytes = SpanPopBack(stack);
                 if (control_block.empty()) return false; // Empty control block is invalid
                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
                     // Leaf version 0xc0 (aka Tapscript, see BIP 342)
-                    for (const auto& item : stack) {
-                        if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
-                    }
+                    if (!TapscriptStackItemsStandard(script_bytes, stack, tx.vin.size())) return false;
                 }
             }
             // Fewer than 2 stack elements is already invalid by consensus rules

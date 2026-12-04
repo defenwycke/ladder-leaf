@@ -115,6 +115,12 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Empty public key in tapscript";
         case SCRIPT_ERR_P2MR_WRONG_CONTROL_BYTE:
             return "P2MR control byte low bit must be set";
+        case SCRIPT_ERR_PQ_PUBKEY_SIZE:
+            return "Post-quantum public key has the wrong size";
+        case SCRIPT_ERR_PQ_SIG_SIZE:
+            return "Post-quantum signature has the wrong size";
+        case SCRIPT_ERR_PQ_SIG:
+            return "Invalid post-quantum signature";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

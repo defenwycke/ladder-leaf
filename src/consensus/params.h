@@ -120,6 +120,8 @@ struct Params {
       * the block storm mitigation.
       */
     bool enforce_BIP94;
+    /** PLACEHOLDER (regtest, -test=pqtaproot): OP_CHECKSIG_PQ in Taproot tapscript leaves, standing in for P2TRv2. */
+    bool pq_taproot{false};
     bool fPowNoRetargeting;
     int64_t nPowTargetSpacing;
     int64_t nPowTargetTimespan;

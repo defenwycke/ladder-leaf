@@ -83,6 +83,11 @@ typedef enum ScriptError_t
     /* P2MR */
     SCRIPT_ERR_P2MR_WRONG_CONTROL_BYTE,
 
+    /* PLACEHOLDER post-quantum checksig */
+    SCRIPT_ERR_PQ_PUBKEY_SIZE,
+    SCRIPT_ERR_PQ_SIG_SIZE,
+    SCRIPT_ERR_PQ_SIG,
+
     /* Constant scriptCode */
     SCRIPT_ERR_OP_CODESEPARATOR,
     SCRIPT_ERR_SIG_FINDANDDELETE,
