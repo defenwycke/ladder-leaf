@@ -37,6 +37,7 @@ add_executable(bench_bitcoin
   mempool_stress.cpp
   merkle_root.cpp
   obfuscation.cpp
+  op_cbv.cpp
   parse_hex.cpp
   peer_eviction.cpp
   poly1305.cpp

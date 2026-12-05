@@ -264,7 +264,8 @@ TxValidationState ValidateInputsStandardness(const CTransaction& tx, const CCoin
 }
 
 /** Tapscript stack item size limit. The single item of a <pubkey> OP_CHECKSIG_PQ leaf may be a
- *  post-quantum signature of exactly the expected size: 7,856 bytes for a 32-byte key (PLACEHOLDER).
+ *  post-quantum signature of exactly the expected size: 7,856 bytes for a 32-byte key (PLACEHOLDER),
+ *  or, for an OP_CBV batch key, 1 byte (batched) or key + signature + bitmap for this transaction.
  *  Every other item keeps the normal limit. In a Taproot leaf the opcode is OP_SUCCESS
  *  (non-standard) unless -test=pqtaproot is set. */
 static bool TapscriptStackItemsStandard(std::span<const unsigned char> script_bytes, std::span<const std::vector<unsigned char>> stack, size_t n_inputs)
@@ -272,6 +273,8 @@ static bool TapscriptStackItemsStandard(std::span<const unsigned char> script_by
     if (stack.size() == 1 && script_bytes.size() >= 3 && script_bytes.back() == OP_CHECKSIG_PQ && script_bytes.size() == size_t{script_bytes[0]} + 2) {
         const size_t size{stack[0].size()};
         if (script_bytes[0] == 32 && size == pqsig::SLHDSA_128S_SIG_SIZE) return true;
+        if (script_bytes[0] == CBV_BATCH_KEY_SIZE && script_bytes[1] == CBV_BATCH_KEY_TYPE &&
+            size == CBV_KEY_SIZE + pqsig::SLHDSA_128S_SIG_SIZE + (n_inputs + 7) / 8) return true;
     }
     for (const auto& item : stack) {
         if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;

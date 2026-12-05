@@ -109,7 +109,8 @@ inline constexpr script_verify_flags MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY
                                                              SCRIPT_VERIFY_WITNESS |
                                                              SCRIPT_VERIFY_TAPROOT |
                                                              SCRIPT_VERIFY_P2MR |
-                                                             SCRIPT_VERIFY_PQSIG};
+                                                             SCRIPT_VERIFY_PQSIG |
+                                                             SCRIPT_VERIFY_CBV};
 
 /**
  * Standard script verification flags that standard transactions will comply

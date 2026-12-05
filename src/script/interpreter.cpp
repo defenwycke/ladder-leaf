@@ -417,7 +417,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
 
 /** OP_CHECKSIG_PQ's signature check, following BIP342's EvalChecksigTapscript: empty signature
  *  = false; validation weight per non-empty signature; unknown public key types succeed (the
- *  upgrade hook for new key types). */
+ *  upgrade hook OP_CBV's batch key type uses). */
 static bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptExecutionData& execdata, ScriptError* serror)
 {
     if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_PQ_PUBKEY_SIZE);
@@ -427,6 +427,14 @@ static bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const
     execdata.m_validation_weight_left -= known ? VALIDATION_WEIGHT_PER_PQ_SIGOP : VALIDATION_WEIGHT_PER_SIGOP_PASSED;
     if (execdata.m_validation_weight_left < 0) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
     if (known) return checker.CheckPQSignature(sig, pubkey, execdata, serror);
+    // OP_CBV: the batch key type, 0xB0 || SHA256(K), in the exact template only. (Its cost is
+    // bounded without extra validation weight: one record per input, and a verification needs a
+    // ~7.9 KB witness element.)
+    if ((flags & SCRIPT_VERIFY_CBV) && pubkey.size() == CBV_BATCH_KEY_SIZE && pubkey[0] == CBV_BATCH_KEY_TYPE) {
+        // Only the exact leaf <batch key> OP_CHECKSIG_PQ, which can never contain a future opcode.
+        if (!execdata.m_pq_template) return set_error(serror, SCRIPT_ERR_CBV_TEMPLATE);
+        return checker.CheckCBVBatch(sig, pubkey, execdata, serror);
+    }
     if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
     return true;
 }
@@ -1498,6 +1506,20 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
     if (uses_bip341_taproot && m_spent_outputs_ready) {
         m_spent_amounts_single_hash = GetSpentAmountsSHA256(m_spent_outputs);
         m_spent_scripts_single_hash = GetSpentScriptsSHA256(m_spent_outputs);
+        // OP_CBV: every input's annex (BIP341 definition, for witness v1 and v2 outputs), so nobody
+        // can add or change one on a batched input, which carries no signature of its own.
+        HashWriter annexes{};
+        for (size_t i = 0; i < txTo.vin.size(); ++i) {
+            const auto& stack = txTo.vin[i].scriptWitness.stack;
+            const CScript& spk = m_spent_outputs[i].scriptPubKey;
+            const bool v1v2{spk.size() == 34 && (spk[0] == OP_1 || spk[0] == OP_2) && spk[1] == 32};
+            if (v1v2 && stack.size() >= 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+                annexes << uint8_t{1} << stack.back();
+            } else {
+                annexes << uint8_t{0};
+            }
+        }
+        m_cbv_annexes_hash = annexes.GetSHA256();
         m_bip341_taproot_ready = true;
     }
 }
@@ -1528,6 +1550,74 @@ static bool HandleMissingData(MissingDataBehavior mdb)
         return false;
     }
     assert(!"Unknown MissingDataBehavior value");
+}
+
+const HashWriter HASHER_CBV_ALLTX{TaggedHash("CBV/AllTx")};
+
+template<typename T>
+uint256 SignatureHashAllTx(const T& tx_to, const PrecomputedTransactionData& cache, uint32_t anchor_index, std::span<const unsigned char> authorised)
+{
+    assert(cache.m_bip341_taproot_ready && cache.m_spent_outputs_ready);
+    HashWriter ss{HASHER_CBV_ALLTX};
+    ss << tx_to.version;
+    ss << tx_to.nLockTime;
+    ss << cache.m_prevouts_single_hash;
+    ss << cache.m_spent_amounts_single_hash;
+    ss << cache.m_spent_scripts_single_hash;
+    ss << cache.m_sequences_single_hash;
+    ss << cache.m_outputs_single_hash;
+    ss << anchor_index;
+    ss << (HashWriter{} << std::span{authorised}).GetSHA256();
+    ss << cache.m_cbv_annexes_hash;
+    return ss.GetSHA256();
+}
+template uint256 SignatureHashAllTx(const CTransaction&, const PrecomputedTransactionData&, uint32_t, std::span<const unsigned char>);
+template uint256 SignatureHashAllTx(const CMutableTransaction&, const PrecomputedTransactionData&, uint32_t, std::span<const unsigned char>);
+
+uint256 CBVContextKeyId(uint8_t context, const uint256& key_id)
+{
+    static const HashWriter HASHER_CBV_KEY{TaggedHash("CBV/ContextKey")};
+    return (HashWriter{HASHER_CBV_KEY} << context << key_id).GetSHA256();
+}
+
+uint256 CBVKeyId(std::span<const unsigned char> pubkey)
+{
+    uint256 id;
+    CSHA256().Write(pubkey.data(), pubkey.size()).Finalize(id.begin());
+    return id;
+}
+
+CBVResult CheckCBVTransaction(std::span<const CBVRecord> records)
+{
+    // Signatures by key id, sorted: O(n log n) in the number of signatures and claims.
+    std::vector<std::pair<uint256, const CBVRecord::Provide*>> sigs;
+    for (const auto& r : records) {
+        for (const auto& p : r.provides) sigs.emplace_back(p.key_id, &p);
+    }
+    std::sort(sigs.begin(), sigs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (size_t i = 1; i < sigs.size(); ++i) {
+        if (sigs[i].first == sigs[i - 1].first) return CBVResult::DUPLICATE_SIGNATURE;
+    }
+    for (size_t i = 0; i < records.size(); ++i) {
+        for (const uint256& key_id : records[i].claims) {
+            const auto it = std::lower_bound(sigs.begin(), sigs.end(), key_id, [](const auto& e, const uint256& k) { return e.first < k; });
+            if (it == sigs.end() || it->first != key_id) return CBVResult::MISSING_SIGNATURE;
+            const auto& bitmap = it->second->authorised;
+            if (i / 8 >= bitmap.size() || !((bitmap[i / 8] >> (i % 8)) & 1)) return CBVResult::NOT_AUTHORISED;
+        }
+    }
+    return CBVResult::OK;
+}
+
+std::string CBVResultString(CBVResult result)
+{
+    switch (result) {
+    case CBVResult::OK: return "ok";
+    case CBVResult::MISSING_SIGNATURE: return "cbv-missing-signature";
+    case CBVResult::DUPLICATE_SIGNATURE: return "cbv-duplicate-signature";
+    case CBVResult::NOT_AUTHORISED: return "cbv-not-authorised";
+    }
+    assert(false);
 }
 
 template<typename T>
@@ -1807,9 +1897,48 @@ bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const uns
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    // OP_CBV. The batch key is 0xB0 || SHA256(K). The signature is either
+    //  - CBV_BATCHED (1 byte): this input is covered by K's whole-transaction signature in another
+    //    input (a claim, checked by CheckCBVTransaction once every input has run); or
+    //  - K || SLH-DSA signature || bitmap: K signs the whole transaction, this input's index, and the
+    //    bitmap of the inputs it authorises (ceil(n_inputs/8) bytes, bit i of byte i/8 = input i,
+    //    unused bits zero, own bit set).
+    CBVRecord* record{GetCBVRecord()};
+    if (!record) return set_error(serror, SCRIPT_ERR_CBV_NO_CONTEXT);
+    const uint256 id{CBVContextKeyId(execdata.m_cbv_context, uint256{batch_key.subspan<1, 32>()})};
+    if (sig.size() == 1) {
+        if (sig[0] != CBV_BATCHED) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        record->claims.push_back(id);
+        return true;
+    }
+    const size_t n_in{txTo->vin.size()};
+    if (sig.size() != CBV_KEY_SIZE + pqsig::SLHDSA_128S_SIG_SIZE + (n_in + 7) / 8) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    const auto key{sig.first(CBV_KEY_SIZE)};
+    const auto bitmap{sig.subspan(CBV_KEY_SIZE + pqsig::SLHDSA_128S_SIG_SIZE)};
+    if (CBVKeyId(key) != uint256{batch_key.subspan<1, 32>()}) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    if (n_in % 8 != 0 && (bitmap.back() >> (n_in % 8)) != 0) return set_error(serror, SCRIPT_ERR_CBV_BITMAP);
+    if (!((bitmap[nIn / 8] >> (nIn % 8)) & 1)) return set_error(serror, SCRIPT_ERR_CBV_BITMAP);
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    if (!(this->txdata->m_bip341_taproot_ready && this->txdata->m_spent_outputs_ready)) return HandleMissingData(m_mdb);
+    const uint256 sighash{SignatureHashAllTx(*txTo, *this->txdata, nIn, bitmap)};
+    if (!VerifyPQSignature(sig.subspan(CBV_KEY_SIZE, pqsig::SLHDSA_128S_SIG_SIZE), key, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    record->provides.push_back({id, {bitmap.begin(), bitmap.end()}});
+    return true;
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::VerifyPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
 {
     return pqsig::VerifySLHDSA128s(pubkey, sig, sighash);
+}
+
+template <class T>
+CBVRecord* GenericTransactionSignatureChecker<T>::GetCBVRecord() const
+{
+    if (!this->txdata || this->txdata->m_cbv_records.size() != txTo->vin.size()) return nullptr;
+    return &this->txdata->m_cbv_records[nIn];
 }
 
 template <class T>
@@ -2074,6 +2203,7 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
                 // Tapscript (leaf version 0xc0)
                 if (flags & SCRIPT_VERIFY_PQSIG_TAPROOT) { // stand-in for P2TRv2's post-quantum leaves
                     execdata.m_pq_leaf = true;
+                    execdata.m_cbv_context = CBV_CONTEXT_TAPROOT_TAPSCRIPT;
                 }
                 exec_script = CScript(script.begin(), script.end());
                 execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
@@ -2128,6 +2258,7 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
         if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
             // Tapscript (leaf version 0xc0), executed under BIP342 rules
             execdata.m_pq_leaf = true;
+            execdata.m_cbv_context = CBV_CONTEXT_P2MR_TAPSCRIPT;
             exec_script = CScript(script.begin(), script.end());
             execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
             execdata.m_validation_weight_left_init = true;
@@ -2340,6 +2471,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(P2MR),
         FLAG_NAME(PQSIG),
         FLAG_NAME(PQSIG_TAPROOT),
+        FLAG_NAME(CBV),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),

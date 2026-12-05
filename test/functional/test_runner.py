@@ -154,6 +154,7 @@ BASE_SCRIPTS = [
     'wallet_miniscript.py',
     # vv Tests less than 30s vv
     'feature_p2mr.py',
+    'feature_op_cbv.py',
     'wallet_deprecated_rbf.py',
     'p2p_invalid_messages.py',
     'rpc_echo_payload.py',

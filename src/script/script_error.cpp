@@ -121,6 +121,12 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Post-quantum signature has the wrong size";
         case SCRIPT_ERR_PQ_SIG:
             return "Invalid post-quantum signature";
+        case SCRIPT_ERR_CBV_NO_CONTEXT:
+            return "Batch key used without transaction-level context";
+        case SCRIPT_ERR_CBV_TEMPLATE:
+            return "Batch key outside the leaf <batch key> OP_CHECKSIG_PQ";
+        case SCRIPT_ERR_CBV_BITMAP:
+            return "Invalid authorised-input bitmap";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

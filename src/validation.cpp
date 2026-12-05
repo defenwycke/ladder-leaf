@@ -2097,6 +2097,9 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
     }
     assert(txdata.m_spent_outputs.size() == tx.vin.size());
 
+    // OP_CBV: fresh per-input records for this run of the script checks.
+    txdata.m_cbv_records.assign(tx.vin.size(), CBVRecord{});
+
     for (unsigned int i = 0; i < tx.vin.size(); i++) {
 
         // We very carefully only pass in things to CScriptCheck which
@@ -2120,6 +2123,18 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
                 return state.Invalid(TxValidationResult::TX_NOT_STANDARD, strprintf("mempool-script-verify-flag-failed (%s)", ScriptErrorString(result->first)), result->second);
             } else {
                 return state.Invalid(TxValidationResult::TX_CONSENSUS, strprintf("block-script-verify-flag-failed (%s)", ScriptErrorString(result->first)), result->second);
+            }
+        }
+    }
+
+    // OP_CBV: the transaction-level rule needs every input's record. With pvChecks the
+    // checks run later, in parallel, and the caller (ConnectBlock) applies this rule afterwards.
+    if (!pvChecks) {
+        if (const CBVResult cbv{CheckCBVTransaction(txdata.m_cbv_records)}; cbv != CBVResult::OK) {
+            if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
+                return state.Invalid(TxValidationResult::TX_NOT_STANDARD, CBVResultString(cbv), tx.GetWitnessHash().ToString());
+            } else {
+                return state.Invalid(TxValidationResult::TX_CONSENSUS, CBVResultString(cbv), tx.GetWitnessHash().ToString());
             }
         }
     }
@@ -2270,6 +2285,7 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     if (chainman.GetParams().GetChainType() == ChainType::REGTEST) {
         flags |= SCRIPT_VERIFY_P2MR;
         flags |= SCRIPT_VERIFY_PQSIG; // placeholder post-quantum checksig, regtest only like P2MR
+        flags |= SCRIPT_VERIFY_CBV;
         if (consensusparams.pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
     }
 
@@ -2623,6 +2639,17 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         auto parallel_result = control->Complete();
         if (parallel_result.has_value() && state.IsValid()) {
             state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, strprintf("block-script-verify-flag-failed (%s)", ScriptErrorString(parallel_result->first)), parallel_result->second);
+        }
+    }
+    // OP_CBV: transaction-level rule for checks that ran in parallel (inline checks applied it in
+    // CheckInputScripts). Records are empty when scripts were not executed (cache hit, coinbase).
+    if (control && state.IsValid()) {
+        for (size_t i = 0; i < block.vtx.size(); ++i) {
+            if (txsdata[i].m_cbv_records.empty()) continue;
+            if (const CBVResult cbv{CheckCBVTransaction(txsdata[i].m_cbv_records)}; cbv != CBVResult::OK) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, CBVResultString(cbv), block.vtx[i]->GetWitnessHash().ToString());
+                break;
+            }
         }
     }
     if (!state.IsValid()) {
