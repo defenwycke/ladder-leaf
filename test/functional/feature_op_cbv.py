@@ -106,6 +106,15 @@ class PQKey:
     def sign(self, msg32):
         return SLH.slh_sign(msg32, b'', self.sk)
 
+    @staticmethod
+    def derived(j):
+        """Window key j from the wallet secret (in a real wallet: derived from the seed)."""
+        k = PQKey.__new__(PQKey)
+        seed = wallet_derive(b"OP_CBV/window-key", j)
+        k.pk, k.sk = SLH.slh_keygen_internal(seed[:16], seed[16:32], hashlib.sha256(seed).digest()[:16])
+        k.id = sha256(k.pk)
+        return k
+
 
 class Coin:
     """An output with one post-quantum leaf for key K: <batch key> OP_CHECKSIG_PQ, where batch key =
@@ -132,12 +141,39 @@ class Coin:
         self.txout = None
 
 
+class WindowCoin:
+    """Boris Nagaev's sliding windows: address i commits to the batch keys K_i .. K_{i+w-1} (one
+    leaf each, balanced tree), so any run of up to w consecutive addresses shares a key, and the
+    wallet uses each key in only one transaction: a key then links only coins spent together.
+    P2MR adds a per-address blinding sibling; P2TRv2 relies on the per-address internal key."""
+
+    def __init__(self, keys, index, w):
+        self.index = index
+        self.window = {index + j: keys[index + j] for j in range(w)}
+        self.leaves = {k: CScript([bytes([CBV_BATCH_KEY_TYPE]) + key.id, OP_CHECKSIG_PQ]) for k, key in self.window.items()}
+        scripts = [(str(k), leaf) for k, leaf in self.leaves.items()]
+        if Coin.FORM == "p2trv2":
+            internal = compute_xonly_pubkey(wallet_derive(b"OP_CBV/internal", 50_000 + index))[0]
+            info = taproot_construct(internal, scripts)
+            self.spk = info.scriptPubKey
+            self.controls = {k: bytes([info.leaves[str(k)].version + info.negflag]) + info.internal_pubkey + info.leaves[str(k)].merklebranch for k in self.leaves}
+        else:
+            blind = wallet_derive(b"OP_CBV/blind", 50_000 + index)
+            info = taproot_construct(compute_xonly_pubkey(b"\x01" * 32)[0], [scripts, lambda h: blind] if len(scripts) > 1 else [scripts[0], lambda h: blind])
+            self.spk = CScript([OP_2, info.merkle_root])
+            self.controls = {k: bytes([CONTROL_BYTE]) + info.leaves[str(k)].merklebranch for k in self.leaves}
+        self.outpoint = None
+        self.txout = None
+
+
 class OPCBVTest(BitcoinTestFramework):
     def add_options(self, parser):
         parser.add_argument("--leaf-form", dest="leaf_form", choices=["p2mr", "p2trv2"], default="p2mr",
                             help="P2MR output (default) or a Taproot stand-in for P2TRv2")
         parser.add_argument("--measure-max", dest="measure_max", action="store_true",
                             help="only build the largest batched spends that fit a standard transaction and a block")
+        parser.add_argument("--measure-windows", dest="measure_windows", default=None,
+                            help="window sizes w:batch sizes N, e.g. 1,4,8,16:5,8,16,50 (Nagaev windows sweep)")
         parser.add_argument("--measure-sizes", dest="measure_sizes", default=None,
                             help="comma-separated input counts: only run the size sweep (e.g. 1,2,5,10,50)")
 
@@ -224,6 +260,10 @@ class OPCBVTest(BitcoinTestFramework):
         key = PQKey(0x10)
         if self.options.measure_max:
             self.measure_max(key)
+            return
+        if self.options.measure_windows:
+            ws, ns = self.options.measure_windows.split(":")
+            self.measure_windows([int(w) for w in ws.split(",")], [int(n) for n in ns.split(",")])
             return
         if self.options.measure_sizes:
             self.measure_sizes(key, [int(n) for n in self.options.measure_sizes.split(",")])
@@ -331,6 +371,47 @@ class OPCBVTest(BitcoinTestFramework):
             self.log.info(f"  node {n.index} ({label}): accepted block weight {info['weight']} with one tx of {len(tx.vin)} inputs; submitblock took {elapsed:.2f} s")
         self.connect_nodes(0, 1)
         self.sync_all()
+
+    def spend_windows(self, coins, keys, w):
+        """Batch consecutive window coins: groups of up to w addresses, one key (and signature) per
+        group, each key the newest one shared by the whole group."""
+        tx = self.spend(coins)
+        spent = [c.txout for c in coins]
+        groups = [list(range(g, min(g + w, len(coins)))) for g in range(0, len(coins), w)]
+        for group in groups:
+            k = coins[group[-1]].index  # in every group member's window
+            key = keys[k]
+            bitmap = bitmap_for(len(coins), group)
+            sig = key.pk + key.sign(all_tx_sighash(tx, spent, group[0], bitmap)) + bitmap
+            for i in group:
+                c = coins[i]
+                tx.wit.vtxinwit[i].scriptWitness.stack = [sig if i == group[0] else CBV_BATCHED, c.leaves[k], c.controls[k]]
+        return tx, len(groups)
+
+    def measure_windows(self, ws, ns):
+        self.log.info(f"Nagaev window sweep: w = {ws}, N = {ns}")
+        max_index = len(ws) * sum(ns) + sum(ws) + max(ws)
+        t = time.time()
+        keys = [PQKey.derived(j) for j in range(max_index)]
+        self.log.info(f"  derived {len(keys)} keys in {time.time() - t:.0f} s")
+        rows = []
+        base = 0
+        for w in ws:
+            for n in ns:
+                coins = [WindowCoin(keys, base + i, w) for i in range(n)]
+                self.fund(coins)
+                tx, nsig = self.spend_windows(coins, keys, w)
+                res = self.mempool_result(tx)
+                if not res['allowed']:
+                    assert res['reject-reason'] == 'tx-size', res
+                    self.submit_block_with([tx], accept=True)
+                rows.append((w, n, nsig, tx.get_weight(), "mempool ok" if res['allowed'] else "block ok (non-standard size)"))
+                base += n
+            base += w
+        self.log.info("   w |  N | signatures | weight | vB | vB per input | node check")
+        for w, n, nsig, wt, chk in rows:
+            vb = (wt + 3) // 4
+            self.log.info(f"  {w:>2} | {n:>2} | {nsig:>10} | {wt:>6} | {vb:>6} | {vb / n:>12.1f} | {chk}")
 
     def measure_sizes(self, key, counts):
         """Size sweep. Weight is measured on the serialized transaction; validity is confirmed by the
