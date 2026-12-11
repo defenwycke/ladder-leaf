@@ -19,8 +19,8 @@
  *
  *  leaf      = n (1 byte, 1..MAX_CONDITIONS) || condition * n
  *  condition = type (1 byte) || len (CompactSize) || payload
- *  witness   = exactly one item per condition, in order (then the leaf, the control block and an
- *              optional annex, as for any P2MR script-path spend).
+ *  witness   = exactly one item per condition, in order, then the leaf and the control block.
+ *              No annex: a Ladder spend that carries one is invalid.
  *
  *  Every condition must hold. Alternatives are other leaves of the tree. Byte values are
  *  placeholders. */

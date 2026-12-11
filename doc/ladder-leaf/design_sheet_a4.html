@@ -81,8 +81,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <p><b>The output and its leaves (Figure 1).</b> A Ladder Leaf output is an ordinary P2MR output: <code>OP_2</code> followed by a 32-byte root. The root is built from a tree of leaves, and each leaf is one complete way to spend the coin. To spend, the owner picks one leaf, satisfies it, and reveals it together with the sibling hashes that rebuild the root. Every other leaf stays a hash and never appears on chain, so unused spending paths reveal nothing and cost only one 32-byte hash per tree level on the path that is spent.</p>
 
 <figure>
-<img src="social_d.png" alt="A P2MR output: a 32-byte root over a tree of four leaves. Leaf A, everyday, holds an optional void switch and a secp256k1 key and is the one spent; leaves B and C are doubles and leaf D is a triple, all hidden. The witness carries the secp256k1 signature, leaf A and two sibling hashes." style="width:100%;border:1px solid #ddd">
-<figcaption><b>Figure 1.</b> Anatomy of a spend. The output carries only a Merkle root. Spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root; the other leaves never appear on chain. Figure 4 shows the same output after the secp256k1 void flag activates.</figcaption>
+<img src="social_d.png" alt="A P2MR output: a 32-byte root over a tree of four leaves. Leaf A, everyday, holds an optional void switch and a secp256k1 key and is the one spent; leaves B and C are doubles and leaf D is a triple, all hidden. The witness carries an empty item for the void contact, the secp256k1 signature, leaf A and two sibling hashes." style="width:100%;border:1px solid #ddd">
+<figcaption><b>Figure 1.</b> Anatomy of a spend. The output carries only a Merkle root. Spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root; the other leaves never appear on chain. (The drawing leaves out the void contact's empty witness item and the control byte.) Figure 4 shows the same output after the secp256k1 void flag activates.</figcaption>
 </figure>
 
 <p><b>Inside a leaf: rungs and conditions (Figure 2).</b> A leaf is a list of conditions, at most sixteen. Read the leaf as a rung of a ladder diagram: its conditions are contacts in series, so every one must hold, and the leaves of an output are rungs in parallel, so any one of them spends. There are seven kinds of condition: a signature (<code>pk</code>), a k-of-n signature set (<code>multi</code>), a batch claim (<code>batch</code>), a relative or absolute timelock (<code>older</code>, <code>after</code>), a hash preimage (<code>sha256</code>), and the void contact (<code>void</code>). Each condition has a fixed layout and takes exactly one witness item, so a node can check a leaf's size and shape before running anything.</p>
@@ -199,7 +199,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <rect x="160" y="155" width="194.8" height="14" fill="var(--pq)" style="fill:var(--pq)"/><text x="362" y="166" font-size="12.5">907 vB (−63%)</text>
 <line x1="160" y1="120" x2="160" y2="178" stroke="#111"/>
 </svg>
-<figcaption><b>Figure 6.</b> Batching. Input 1 carries the key K, one signature and a bitmap of the inputs it covers; each other input under K carries the one-byte claim <code>01</code>. Bars: consolidating ten coins, measured. With the 5,777-byte stateless signature the saving is 86% (15,134 → 2,106 vB).</figcaption>
+<figcaption><b>Figure 6.</b> Batching. Input 1 carries the key K, one signature and a bitmap of the inputs it covers; each other input under K carries the one-byte claim <code>01</code>. Bars: consolidating ten coins, measured. On a two-leaf output, ten coins save 64.7% with a stateful signature (2,341 → 827 vB) and 86.1% with the 5,777-byte stateless one (15,134 → 2,106 vB).</figcaption>
 </figure>
 
 <figure>
@@ -331,15 +331,15 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <text x="312" y="136" text-anchor="middle">0</text><text x="432" y="136" text-anchor="middle">100</text><text x="552" y="136" text-anchor="middle">200</text><text x="672" y="136" text-anchor="middle">300</text>
 <text x="522" y="156" text-anchor="middle">virtual bytes, measured on regtest, mined</text></g>
 </svg>
-<figcaption><b>Figure 10.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. With P-521 priced at its measured cost (weight 1,500), the Core design's P-521 leaves [5] are refused as over budget unless a stateless SHRINCS signature pays for the check: SHRINCS (stateless) + P-521 spends at 1,620 vB. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
+<figcaption><b>Figure 10.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. With P-521 priced at its measured cost (weight 1,500), the Core design's P-521 leaves [5] are refused as over budget unless a stateless SHRINCS signature pays for the check: SHRINCS (stateless) + P-521 spends at 1,620 vB. The SHRINCS key allows 256 signatures; a key for 2<sup>20</sup> signatures signs with 194 more bytes, and stateful signatures can reach 4,619 bytes.</figcaption>
 </figure>
 
 
-<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,464 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
+<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,030 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
 
 <h2><span class="no">5</span>Open problems and proposed answers</h2>
 <ol>
-<li><b>Pricing P-521.</b> Each check is charged against the leaf's budget, which grows with witness bytes as in BIP 342. The prototype's verifier takes 1,002 µs per check against 31.6 µs for Schnorr (one laptop), so it is charged a weight of 1,500 (Schnorr: 50). Measured at that price: a P-521-only leaf, a SHRINCS + P-521 leaf with a stateful SHRINCS signature, and a Schnorr + P-521 <code>multi</code> are all refused as over budget; SHRINCS (stateless, 5,777 B) + P-521 spends at 1,620 vB. A verifier at OpenSSL's speed (427 µs) would justify about 650, which should let the stateful hybrid through (not yet measured). Pricing P-521 fairly makes it expensive in any design that uses a per-byte budget; a per-block limit on P-521 checks is the alternative.</li>
+<li><b>Pricing P-521.</b> Each check is charged against the leaf's budget, which grows with witness bytes as in BIP 342. The prototype's verifier takes 1,002 µs per check against 31.6 µs for Schnorr (one laptop), so it is charged a weight of 1,500 (Schnorr: 50). Measured at that price: a P-521-only leaf, a SHRINCS + P-521 leaf with a stateful SHRINCS signature, and a Schnorr + P-521 <code>multi</code> are all refused as over budget; SHRINCS (stateless, 5,777 B) + P-521 spends at 1,620 vB. A verifier at OpenSSL's speed (427 µs) would justify about 675, which should let the stateful hybrid through (not yet measured). Pricing P-521 fairly makes it expensive in any design that uses a per-byte budget; a per-block limit on P-521 checks is the alternative.</li>
 <li><b>Lightning.</b> Channel keys must sign stateless (5,777 B), so 483 HTLC signatures would come to about 2.8 MB per update, far above the 65 KB message limit. Two prototyped pieces answer this: one tree signature per update covers every HTLC transaction, and at force-close HTLC transactions with the same locktime are combined into one transaction in which only the first input carries the signature and the later ones carry short tree claims. The channel templates below need no other new consensus feature. See Section 6.</li>
 <li><b>SHRINCS state.</b> A stateful key must never sign twice at one position; restoring an old backup could do that. Proposed wallet rule: after any restore, or whenever the counter is in doubt, sign with the stateless path until state is re-established from the signer or the chain. A restore then costs fees rather than the key, provided only one live copy of the key signs. In Lightning the commitment number cannot be the counter: splices, RBF and re-sends can sign different messages at one number. Channels should sign stateless, which the tree mode makes affordable.</li>
 <li><b>Tree mode is prototyped.</b> A SHRINCS signature with hashtype bit 0x40 signs a tagged Merkle root of signature hashes; the input carries its depth (1–16), index and sibling path. Measured: one signature spent three transactions at 284 vB each, against 271 vB for a plain spend; a transaction outside the tree and a wrong index are refused. Tree claims carry it to force-close (Section 6).</li>
@@ -376,13 +376,13 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <tr><td>Second-stage output on its delayed path</td><td class="n">1,564</td></tr>
 <tr><td>Two anchors, one by key and one by anyone after 16 blocks (mined)</td><td class="n">1,581</td></tr>
 </tbody></table></div>
-<p>These are large next to today's channels: a post-quantum channel pays for its signatures on every on-chain step. Cooperative opens and closes cost two stateless signatures each; force-closes are where the tree signature helps most.</p>
+<p>These are large next to today's channels: a post-quantum channel pays for its signatures on every on-chain step. A cooperative close costs two stateless signatures (3,055 vB); force-closes are where the tree signature helps most.</p>
 <p><b>Not covered by the first fork:</b> a key path or MuSig2-style shared key (a cooperative close spends the 2-of-2 with two signatures), adaptor signatures (so no PTLCs) and APO-style rebinding (so no LN-Symmetry). Gossip signatures grow with SHRINCS; that is a BOLT 7 matter.</p>
 
 <h2>Appendix A. Specification</h2>
 <h3>A.1 Encoding</h3>
 <div class="grammar mono">leaf      = n  condition<sup>n</sup>                      1 ≤ n ≤ 16, at most 10,000 bytes
-condition = type  len  payload                  len: CompactSize, fixed per type
+condition = type  len  payload                  len: CompactSize; layout fixed per type
 witness   = item<sup>n</sup>  leaf  control                one item per condition; no annex</div>
 <p>Leaf version <code>0xc6</code> inside a P2MR output. A leaf that does not parse exactly, including trailing bytes, is invalid. Byte values are placeholders.</p>
 
@@ -411,7 +411,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <tr><td>P-521 Schnorr [4]</td><td class="n">66</td><td class="n">132</td><td class="n">1,002 µs*</td><td class="n">1,500</td><td class="mono">ladder_void_p521</td></tr>
 </tbody>
 </table></div>
-<p style="font-size:13.5px">Sizes in bytes. Weights are charged against the BIP 342 budget (witness bytes + 50). SHRINCS times are without the CPU's SHA extensions, which the weights are set from; with them (in brackets) SHRINCS verifies faster than Schnorr. *The prototype's P-521 verifier; OpenSSL's tuned code takes 427 µs, which would justify a weight of about 650. SLH-DSA, ML-DSA and FALCON hold scheme numbers without a verifier. P-521 signs the same 32-byte SHA-256 hash, so it adds no security beyond about 128 bits, and it falls to the same quantum attack as secp256k1; a lattice scheme (ML-DSA or FALCON) would be the more independent hedge. A reserved scheme is not a key: a leaf naming one in a signature condition is invalid, so an ordinary-looking key can never be anyone-can-spend. A new scheme arrives as a reserved condition type, whose size limits already fit ML-DSA keys and SLH-DSA-128s signatures (not the larger SLH-DSA parameter sets).</p>
+<p style="font-size:13.5px">Sizes in bytes. Weights are charged against the BIP 342 budget (witness bytes + 50). SHRINCS times are without the CPU's SHA extensions, which the weights are set from; with them (in brackets) SHRINCS verifies faster than Schnorr. *The prototype's P-521 verifier; OpenSSL's tuned code takes 427 µs, which would justify a weight of about 675. SLH-DSA, ML-DSA and FALCON hold scheme numbers without a verifier. P-521 signs the same 32-byte SHA-256 hash, so it adds no security beyond about 128 bits, and it falls to the same quantum attack as secp256k1; a lattice scheme (ML-DSA or FALCON) would be the more independent hedge. A reserved scheme is not a key: a leaf naming one in a signature condition is invalid, so an ordinary-looking key can never be anyone-can-spend. A new scheme arrives as a reserved condition type, whose size limits already fit ML-DSA keys and SLH-DSA-128s signatures (not the larger SLH-DSA parameter sets).</p>
 
 <h3>A.2 Validation</h3>
 <ol>
@@ -439,18 +439,19 @@ signed = TaggedHash("LadderTree/Root", d ‖ node_d)</div>
           ‖ SHA256(bitmap) ‖ SHA256(leaf hashes of the covered inputs, in order))</div>
 <p>The sha_* fields are those of BIP 341. <b>Transaction rule:</b> after every input has run, each claim (batch or tree) must match exactly one signature for its key id in the same transaction, a batch claim's own bit must be set in that signature's bitmap, and no key id may be signed twice. Batch inputs and Ladder spends carry no annex.</p>
 <p><b>Deployments.</b> The prototype defines one versionbits deployment per void flag (secp256k1, SHRINCS, P-521), never active by default. P2MR and the leaf version have no deployment: they are enforced on regtest only, and on every other network their spends are non-standard. Mainnet parameters are left open.</p>
-<p><b>Test vectors.</b> The prototype repository (<span class="url">github.com/defenwycke/ladder-leaf</span>) holds SHRINCS vectors from the BIP reference, 34 P-521 vectors from a Python reference that agrees with SHRINCSnet's 64, the unit tests, four fuzz targets, a randomised functional test over compiled policies and a Lightning channel test.</p>
+<p><b>Test vectors.</b> The prototype repository (<span class="url">github.com/defenwycke/ladder-leaf</span>) holds 41 SHRINCS verification vectors from SHRINCSnet and 12 signing vectors from the BIP reference, 34 P-521 vectors from a Python reference that agrees with SHRINCSnet's 64, the unit tests, four fuzz targets, a randomised functional test over compiled policies and a Lightning channel test.</p>
 
 <h2>Appendix B. Size of the change</h2>
 <div class="scroll"><table>
 <caption><b>Table 4.</b> Lines added to Bitcoin Core v32.1, measured from the prototype's history.</caption>
 <thead><tr><th>Part</th><th class="n">Lines</th></tr></thead>
 <tbody>
-<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">2,062</td></tr>
+<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">1,628</td></tr>
 <tr><td>Consensus: SHRINCS verifier</td><td class="n">402</td></tr>
+<tr><td>Relay policy, P2MR addresses and RPCs</td><td class="n">452</td></tr>
 <tr><td>Wallet tooling: policy language, RPC, SHRINCS signer</td><td class="n">948</td></tr>
-<tr><td>Unit tests, fuzz targets and benchmarks</td><td class="n">2,537</td></tr>
-<tr><td>Functional tests</td><td class="n">4,733</td></tr>
+<tr><td>Unit tests, fuzz targets and benchmarks</td><td class="n">2,541</td></tr>
+<tr><td>Functional tests</td><td class="n">4,739</td></tr>
 <tr><td>Core lines changed or removed</td><td class="n">33</td></tr>
 </tbody>
 </table></div>

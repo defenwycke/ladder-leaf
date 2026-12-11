@@ -450,8 +450,9 @@ enum class MissingDataBehavior
 
 /** batching: the whole-transaction signature hash. Commits to version, locktime, every input's
  *  outpoint, amount, scriptPubKey and sequence, every output, the index of the input that carries
- *  the signature, the bitmap of inputs it authorises, every input's annex, and the tapleaf hash of
- *  each authorised input (zero if it reveals no leaf). Requires BIP341
+ *  the signature, the bitmap of inputs it authorises, and the tapleaf hash of
+ *  each authorised input (zero if it reveals no leaf). Batch inputs carry no annex, so none is
+ *  committed. Requires BIP341
  *  precomputed data. */
 template<typename T>
 uint256 SignatureHashAllTx(const T& tx_to, const PrecomputedTransactionData& cache, uint32_t anchor_index, std::span<const unsigned char> authorised);

@@ -24,7 +24,7 @@ script. This is a prototype on a Bitcoin Core v32.1 fork, regtest only. The pape
 | P-521 Schnorr verifier | `src/crypto/p521.{h,cpp}` |
 | Unit tests | `src/test/ladder_leaf_tests.cpp`, `ladder_policy_tests.cpp`, `batch_tests.cpp`, `shrincs_tests.cpp`, `p521_tests.cpp` |
 | Functional tests | `test/functional/feature_ladder_leaf.py`, `feature_ladder_random.py`, `feature_batch.py` |
-| Fuzz targets | `src/test/fuzz/ladder_leaf.cpp` (`ladder_leaf`, `ladder_policy`) |
+| Fuzz targets | `src/test/fuzz/ladder_leaf.cpp` (`ladder_leaf`, `ladder_policy`), `src/test/fuzz/batch.cpp` (`batch_rule`, `batch_script`) |
 | Benchmarks | `src/bench/shrincs.cpp`, `src/bench/p521.cpp`, `src/bench/batch.cpp` |
 
 ## Build and test
