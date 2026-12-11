@@ -83,6 +83,27 @@ def ladder_leaf_hash(leaf_bytes):
     return TaggedHash("TapLeaf", bytes([LEAF_VERSION]) + ser_string(leaf_bytes))
 
 
+def tree_root(sighash, depth, index, path):
+    """LadderTreeRoot: the message a tree-mode SHRINCS signature signs."""
+    node = TaggedHash("LadderTree/Leaf", sighash)
+    for i in range(depth):
+        sib = path[32 * i:32 * i + 32]
+        node = TaggedHash("LadderTree/Node", sib + node if (index >> i) & 1 else node + sib)
+    return TaggedHash("LadderTree/Root", bytes([depth]) + node)
+
+
+def tree_paths(leaves):
+    """Sibling paths for a full binary tree over the leaf hashes (length a power of two)."""
+    level, paths = list(leaves), [b''] * len(leaves)
+    idx = list(range(len(leaves)))
+    while len(level) > 1:
+        for j in range(len(leaves)):
+            paths[j] += level[idx[j] ^ 1]
+            idx[j] //= 2
+        level = [TaggedHash("LadderTree/Node", level[k] + level[k + 1]) for k in range(0, len(level), 2)]
+    return paths
+
+
 def all_tx_sighash(tx, spent, anchor_index, bitmap, leaf_hashes):
     """The batch whole-transaction message (see feature_batch.py); leaf_hashes: one per input."""
     import struct
@@ -366,6 +387,39 @@ class LadderLeafTest(BitcoinTestFramework):
         self.reject(spend(coins[3], {0, 1, 2}), "Ladder condition not satisfied")
         self.log.info(f"  multi(2 of Schnorr, SHRINCS, P-521): Schnorr + P-521 {size_ep} vB, Schnorr + SHRINCS {size_sq} vB; one or three signatures refused")
 
+    def check_tree_signature(self):
+        """One SHRINCS signature over a Merkle root of several transactions' signature hashes
+        (the Lightning HTLC case: one signature per commitment instead of one per HTLC)."""
+        coins = [Coin([("Q", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))]) for _ in range(4)]
+        self.fund(coins)
+        txs = [self.new_tx([c]) for c in coins[:3]]
+        msgs = [self.sighash(tx, [c], 0, "Q") for tx, c in zip(txs, coins)]
+        leaves = [TaggedHash("LadderTree/Leaf", m) for m in msgs] + [b'\x00' * 32]
+        paths = tree_paths(leaves)
+        depth = 2
+        root = tree_root(msgs[0], depth, 0, paths[0])
+        for i in range(3):
+            assert_equal(tree_root(msgs[i], depth, i, paths[i]), root)
+        sig = self.pq.sign(root)
+        def tree_sig(i, path=None, index=None):
+            return sig + bytes([0x40, depth]) + (i if index is None else index).to_bytes(2, "little") + (path or paths[i])
+        # A fourth transaction whose hash is not in the tree cannot borrow the signature.
+        stranger = self.new_tx([coins[3]])
+        self.set_witness(stranger, 0, coins[3], "Q", [tree_sig(0)])
+        self.reject(stranger, "script-verify-flag-failed")
+        # A wrong index for a real path fails too.
+        bad = self.new_tx([coins[0]]); self.set_witness(bad, 0, coins[0], "Q", [tree_sig(0, index=1)])
+        self.reject(bad, "script-verify-flag-failed")
+        sizes = []
+        for i, (tx, c) in enumerate(zip(txs, coins)):
+            self.set_witness(tx, 0, c, "Q", [tree_sig(i)])
+            sizes.append(self.accept(tx))
+        plain = self.new_tx([coins[3]])
+        self.set_witness(plain, 0, coins[3], "Q", [self.pq.sign(self.sighash(plain, [coins[3]], 0, "Q"))])
+        size_plain = self.accept(plain)
+        self.log.info(f"  tree signature: one SHRINCS signature spent 3 transactions ({sizes[0]} vB each, plain {size_plain} vB); "
+                      f"an outside transaction and a wrong index are refused")
+
     def check_reserved(self):
         coin = Coin([("R", leaf(cond(RESERVED, b'\x01' * 20), cond(SHA256, sha256(b"x")))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
         self.fund([coin])
@@ -449,6 +503,7 @@ class LadderLeafTest(BitcoinTestFramework):
         self.check_core_design(flagged=False)
         self.check_multi()
         self.check_reserved()
+        self.check_tree_signature()
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
 
         self.log.info("Mine through signalling until both deployments are active")

@@ -92,9 +92,12 @@ BOOST_AUTO_TEST_CASE(normal_form)
     const auto by_key{Compile("batch(@pq)")};
     const std::string hashed{ladder::Decompile(by_key.leaves)};
     BOOST_CHECK(Compile(hashed, {}).leaves == by_key.leaves);
-    // Reserved items are refused by default (anyone could spend the output until activation) and
-    // compile only when asked for explicitly. void() of a reserved scheme is a plain restriction.
+    // A reserved scheme is not a key: pk() refuses it outright. void() of a reserved scheme is a plain restriction.
     BOOST_CHECK(Fails("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)").find("reserved") != std::string::npos);
+    // A floor is required: an output where every rung carries void could be locked for good.
+    BOOST_CHECK(Fails("and(void(secp256k1),pk(@a))").find("keep at least one rung") != std::string::npos);
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(void(shrincs),pk(@pq)))").find("keep at least one rung") != std::string::npos);
+    BOOST_CHECK_EQUAL(Compile("or(and(void(secp256k1),pk(@a)),and(pk(@a),pk(@pq)))").leaves.size(), 2U);
     // multi(k, keys): one leaf instead of one per combination; mixed schemes; round trip.
     const auto m{Compile("multi(2,@a,@pq," + HexStr(Key(0x52, 66)) + ")")};
     BOOST_CHECK_EQUAL(m.leaves.size(), 1U);
@@ -103,8 +106,12 @@ BOOST_AUTO_TEST_CASE(normal_form)
     BOOST_CHECK(Fails("multi(3,@a,@b)").find("needs between") != std::string::npos);
     BOOST_CHECK(Fails("multi(1," + HexStr(Key(1, 33)) + ")").find("33-byte") != std::string::npos);
     BOOST_CHECK(Fails("template(" + std::string(64, '1') + ")").find("unknown fragment") != std::string::npos);
-    Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)", ALIASES, /*allow_reserved=*/true);
-    Compile("and(void(slh_dsa_128s),pk(@a))");
+    // Not even when reserved items are allowed: a reserved scheme is never a key.
+    {
+        std::string err;
+        BOOST_CHECK(!ladder::CompilePolicy("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)", ALIASES, err, /*allow_reserved=*/true));
+    }
+    Compile("or(and(void(slh_dsa_128s),pk(@a)),pk(@pq))");
     // P-521 is active: a 66-byte key implies it, and it round-trips without the scheme name.
     const std::string p521_key{HexStr(Key(0x52, 66))};
     const auto p521{Compile("or(pk(" + p521_key + "),and(void(p521),pk(" + p521_key + ")),and(pk(@pq),pk(" + p521_key + ")))")};

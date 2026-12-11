@@ -56,7 +56,7 @@ std::optional<std::pair<size_t, std::vector<MultiKey>>> MultiKeys(std::span<cons
     std::vector<MultiKey> keys;
     while (!p.empty()) {
         const auto s{GetScheme(p[0])};
-        if (!s || p.size() < 1 + s->key_size || keys.size() == MAX_MULTI_KEYS) return std::nullopt;
+        if (!s || s->reserved || p.size() < 1 + s->key_size || keys.size() == MAX_MULTI_KEYS) return std::nullopt;
         keys.push_back({p[0], p.subspan(1, s->key_size)});
         p = p.subspan(1 + s->key_size);
     }
@@ -71,13 +71,16 @@ bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
     case SIG: {
         if (p.empty()) return false;
         const auto s{GetScheme(p[0])};
-        return s && p.size() == 1 + s->key_size;
+        // A reserved scheme is not a key yet: using one would be anyone-can-spend until activation,
+        // and a key that looks ordinary must never be that. A new scheme arrives as a reserved
+        // condition type instead (below), which a wallet cannot mistake for a key.
+        return s && !s->reserved && p.size() == 1 + s->key_size;
     }
     case BATCH: {
         if (p.size() != 33) return false;
         const auto s{GetScheme(p[0])};
-        // Batching is defined for post-quantum schemes only.
-        return s && p[0] != SECP256K1;
+        // Batching is defined for active post-quantum schemes only.
+        return s && !s->reserved && p[0] != SECP256K1;
     }
     case OLDER:
     case AFTER:
@@ -97,19 +100,10 @@ bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
 bool Inactive(const Condition& c, script_verify_flags flags)
 {
     if (IsReservedType(c.type)) return true; // no reserved type is defined yet
-    switch (c.type) {
-    case SIG:
-    case BATCH:
-        return GetScheme(c.payload[0])->reserved;
-    case MULTI: {
-        const auto keys{MultiKeys(c.payload)};
-        return std::any_of(keys->second.begin(), keys->second.end(), [](const MultiKey& m) { return GetScheme(m.scheme)->reserved; });
-    }
-    // SCHEME_VOID is a restriction, never a slot: on a scheme with no flag yet (reserved or not)
-    // it simply holds, so it cannot open a rung.
-    default:
-        return false;
-    }
+    // Reserved schemes cannot appear in SIG, BATCH or MULTI (PayloadOK), so nothing else is a slot.
+    // SCHEME_VOID is a restriction, never a slot: on a scheme with no flag yet it simply holds.
+    (void)flags;
+    return false;
 }
 
 //! Size bound on a witness item, checked for every condition, active or not.
@@ -182,7 +176,7 @@ std::optional<SchemeInfo> GetScheme(uint8_t scheme)
 {
     switch (scheme) {
     case SECP256K1: return SchemeInfo{32, 65, false};
-    case SHRINCS: return SchemeInfo{shrincs::PUBKEY_SIZE, shrincs::STATELESS_SIZE + 1, false};
+    case SHRINCS: return SchemeInfo{shrincs::PUBKEY_SIZE, shrincs::STATELESS_SIZE + 1 + 3 + 32 * LADDER_TREE_MAX_DEPTH, false};
     case SLH_DSA_128S: return SchemeInfo{32, 7856 + 1, true};
     case ML_DSA_44: return SchemeInfo{1312, 2420 + 1, true};
     case FALCON_512: return SchemeInfo{897, 752 + 1, true};

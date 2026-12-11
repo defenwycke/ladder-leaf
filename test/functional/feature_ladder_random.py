@@ -25,6 +25,7 @@ import random
 from test_framework.key import compute_xonly_pubkey, sign_schnorr
 from test_framework.messages import CTxOut
 from test_framework.script import CScript, TaprootSignatureHash
+from test_framework.authproxy import JSONRPCException
 from test_framework.util import assert_equal
 from test_framework.wallet import MiniWallet
 from test_framework import shrincs as SH
@@ -202,7 +203,12 @@ class LadderRandomTest(LadderLeafTest):
         cases = []
         while len(cases) < self.options.iterations:
             policy = self.random_policy(rng)
-            compiled = node.compileladderpolicy(policy, aliases)
+            try:
+                compiled = node.compileladderpolicy(policy, aliases)
+            except JSONRPCException as e:
+                # The compiler refuses outputs where every rung has a void contact (no floor).
+                assert "keep at least one rung" in e.error["message"], e.error
+                continue
             if len(compiled["leaves"]) > 8 or any(len(parse_leaf(bytes.fromhex(l["leaf"]))) > 8 for l in compiled["leaves"]):
                 continue
             # The canonical form round-trips through the RPC.

@@ -183,7 +183,10 @@ public:
                     error = strprintf("pk(): a %u-byte key does not fit scheme %s", key->size(), scheme ? SchemeName(*scheme) : "(none)");
                     return std::nullopt;
                 }
-                if (info->reserved && !ReservedOK("scheme " + std::string{SchemeName(*scheme)})) return std::nullopt;
+                if (info->reserved) {
+                    error = strprintf("scheme %s is reserved: it is not a key yet, and arrives by a later soft fork", SchemeName(*scheme));
+                    return std::nullopt;
+                }
                 type = SIG;
                 payload.push_back(*scheme);
                 payload.insert(payload.end(), key->begin(), key->end());
@@ -386,6 +389,14 @@ std::optional<CompiledPolicy> CompilePolicy(std::string_view policy, const std::
     }
     if (!dnf) {
         error = p.error;
+        return std::nullopt;
+    }
+    // Keep a floor: if every rung carried a void contact, flags could switch off every way to spend
+    // and the coins would be lost for good. At least one rung must have none.
+    if (std::all_of(dnf->begin(), dnf->end(), [](const auto& rung) {
+            return std::any_of(rung.begin(), rung.end(), [](const auto& c) { return !c.empty() && c[0] == SCHEME_VOID; });
+        })) {
+        error = "every rung has a void contact: flags could lock the coins for good; keep at least one rung without one";
         return std::nullopt;
     }
     CompiledPolicy out;

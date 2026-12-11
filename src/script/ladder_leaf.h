@@ -43,11 +43,12 @@ enum Type : uint8_t {
                         //!< signature); exactly k signatures, all valid
 };
 
-//! Condition types RESERVED_FIRST..RESERVED_LAST are slots for later soft forks. They mean nothing
-//! yet: only their size limits are fixed now. A rung using one holds until a soft fork defines it,
-//! and policy refuses to relay it until then.
+//! Condition types RESERVED_FIRST..RESERVED_LAST are slots for later soft forks, including new
+//! signature schemes. They mean nothing yet: only their size limits are fixed now, large enough for
+//! an ML-DSA-87 key (2,592 bytes) and an SLH-DSA-128s signature (7,856 bytes). A rung using one holds
+//! until a soft fork defines it, and policy refuses to relay it until then.
 inline constexpr uint8_t RESERVED_FIRST = 0x10, RESERVED_LAST = 0x1f;
-inline constexpr size_t RESERVED_MAX_PAYLOAD = 80, RESERVED_MAX_WITNESS_ITEM = 520;
+inline constexpr size_t RESERVED_MAX_PAYLOAD = 2592, RESERVED_MAX_WITNESS_ITEM = 8000;
 inline constexpr bool IsReservedType(uint8_t type) { return type >= RESERVED_FIRST && type <= RESERVED_LAST; }
 inline constexpr size_t MAX_MULTI_KEYS = 20;
 

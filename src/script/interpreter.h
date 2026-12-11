@@ -346,6 +346,12 @@ std::optional<size_t> BatchKeyScheme(uint8_t key_type);
 /** Whether a post-quantum signature has exactly the length its scheme (named by the public key
  *  size; 48 bytes: SHRINCS, the only one) and its indicator byte require. */
 bool PQSignatureSizeOK(size_t pubkey_size, std::span<const unsigned char> sig);
+//! Ladder Leaf SIG(SHRINCS) tree mode: hashtype bit meaning "the signature covers a Merkle root of
+//! signature hashes; a depth, an index and a sibling path follow the hashtype byte".
+inline constexpr uint8_t LADDER_SIGHASH_TREE = 0x40;
+inline constexpr uint8_t LADDER_TREE_MAX_DEPTH = 16;
+//! The message a tree-mode SHRINCS signature signs, from one input's signature hash and its path.
+uint256 LadderTreeRoot(const uint256& sighash, uint8_t depth, uint16_t index, std::span<const unsigned char> path);
 inline constexpr uint8_t BATCH_CLAIM = 0x01;        //!< the 1-byte signature of a batched input
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.

@@ -1598,6 +1598,20 @@ uint256 SignatureHashAllTx(const T& tx_to, const PrecomputedTransactionData& cac
 template uint256 SignatureHashAllTx(const CTransaction&, const PrecomputedTransactionData&, uint32_t, std::span<const unsigned char>);
 template uint256 SignatureHashAllTx(const CMutableTransaction&, const PrecomputedTransactionData&, uint32_t, std::span<const unsigned char>);
 
+uint256 LadderTreeRoot(const uint256& sighash, uint8_t depth, uint16_t index, std::span<const unsigned char> path)
+{
+    static const HashWriter HASHER_LEAF{TaggedHash("LadderTree/Leaf")};
+    static const HashWriter HASHER_NODE{TaggedHash("LadderTree/Node")};
+    static const HashWriter HASHER_ROOT{TaggedHash("LadderTree/Root")};
+    uint256 node{(HashWriter{HASHER_LEAF} << sighash).GetSHA256()};
+    for (uint8_t i = 0; i < depth; ++i) {
+        const uint256 sibling{path.subspan(32 * size_t{i}, 32)};
+        node = ((index >> i) & 1) ? (HashWriter{HASHER_NODE} << sibling << node).GetSHA256()
+                                  : (HashWriter{HASHER_NODE} << node << sibling).GetSHA256();
+    }
+    return (HashWriter{HASHER_ROOT} << depth << node).GetSHA256();
+}
+
 uint256 BatchContextKeyId(uint8_t context, const uint256& key_id)
 {
     static const HashWriter HASHER_BATCH_KEY{TaggedHash("Batch/ContextKey")};
@@ -1925,9 +1939,27 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<con
 {
     // Ladder Leaf SIG(SHRINCS): signature, optionally followed by a hashtype byte (as in BIP341).
     // The SHRINCS indicator byte fixes the signature's own length, so the parse is unambiguous.
+    // Tree mode (hashtype bit LADDER_SIGHASH_TREE): depth (1..16) || index (2 bytes LE, < 2^depth)
+    // || depth sibling hashes follow, and the signature signs LadderTreeRoot of this input's hash.
     if (sig.empty()) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
     const size_t core_size{shrincs::SignatureSize(sig[0])};
     uint8_t hashtype{SIGHASH_DEFAULT};
+    if (sig.size() > core_size + 1 && (sig[core_size] & LADDER_SIGHASH_TREE)) {
+        const uint8_t base{uint8_t(sig[core_size] & ~LADDER_SIGHASH_TREE)};
+        const auto rest{sig.subspan(core_size + 1)};
+        if (rest.size() < 3) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        const uint8_t depth{rest[0]};
+        const uint16_t index{uint16_t(rest[1] | (rest[2] << 8))};
+        if (depth < 1 || depth > LADDER_TREE_MAX_DEPTH || rest.size() != 3 + 32 * size_t{depth}) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        if (depth < 16 && (index >> depth) != 0) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        if (!this->txdata) return HandleMissingData(m_mdb);
+        uint256 sighash;
+        if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, base, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
+            return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        }
+        if (!VerifyPQSignature(sig.first(core_size), pubkey, LadderTreeRoot(sighash, depth, index, rest.subspan(3)))) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+        return true;
+    }
     if (sig.size() == core_size + 1) {
         hashtype = sig.back();
         if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);

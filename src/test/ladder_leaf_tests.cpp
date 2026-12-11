@@ -34,7 +34,10 @@ constexpr script_verify_flags BASE{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | 
 
 valtype Cond(uint8_t type, const valtype& payload)
 {
-    valtype c{type, uint8_t(payload.size())};
+    valtype c{type};
+    const size_t n{payload.size()}; // CompactSize length
+    if (n < 253) c.push_back(uint8_t(n));
+    else c.insert(c.end(), {0xfd, uint8_t(n & 0xff), uint8_t(n >> 8)});
     c.insert(c.end(), payload.begin(), payload.end());
     return c;
 }
@@ -222,11 +225,11 @@ BOOST_AUTO_TEST_CASE(reserved_conditions_are_soft_fork_slots)
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::RESERVED_LAST, valtype(ladder::RESERVED_MAX_PAYLOAD + 1))})));
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::RESERVED_LAST + 1, valtype(32))}))); // beyond the slots: unknown
 
-    // A reserved signature scheme is inactive too: the rung holds and policy refuses it.
-    Spend r{Leaf({Cond(ladder::SIG, WithScheme(ladder::SLH_DSA_128S, valtype(32, 3)))})};
-    CHECK_ERR(r.Run({valtype(100, 1)}), SCRIPT_ERR_OK);
-    CHECK_ERR(r.Run({valtype(100, 1)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
-    CHECK_ERR(r.Run({valtype(7858, 1)}), SCRIPT_ERR_LADDER_WITNESS_ITEM); // above its frozen maximum
+    // A reserved signature scheme is not a key: a leaf naming one in SIG, BATCH or MULTI is malformed,
+    // so a key that looks ordinary can never be anyone-can-spend. New schemes arrive as reserved types.
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SIG, WithScheme(ladder::SLH_DSA_128S, valtype(32, 3)))})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::ML_DSA_44, valtype(32, 3)))})));
+    CHECK_ERR(Spend{Leaf({Cond(ladder::SIG, WithScheme(ladder::SLH_DSA_128S, valtype(32, 3)))})}.Run({valtype(100, 1)}), SCRIPT_ERR_LADDER_MALFORMED);
 }
 
 //! One MULTI witness slot: CompactSize length (signatures here are under 253 bytes) then the bytes.
