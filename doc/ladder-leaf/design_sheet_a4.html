@@ -52,6 +52,15 @@ li{margin-bottom:4px;text-align:justify}
 <div class="abstract"><b>Abstract</b>
 Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The void contact is offered as an optional add-on to the proposal: the rest of Ladder Leaf stands without it. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
 
+<div class="parts" style="border:1px solid #bbb;padding:10px 16px;margin:18px 0 6px">
+<p style="margin:0 0 6px"><b>Separable parts.</b> The proposal is built from three parts that stand on their own. Each can be taken into another design without the others.</p>
+<ol style="margin:0">
+<li><b>The Ladder leaf</b>: a P2MR leaf version holding typed conditions (Sections 1–3). It needs neither batching nor the void contact.</li>
+<li><b>Batching</b>: one SHRINCS signature covering several inputs (the <code>batch</code> condition). It can be offered as a key type or opcode in any leaf language, including Tapscript-style leaves and Register Script.</li>
+<li><b>The void contact</b>: an opt-in, per-scheme switch a soft fork can turn off (Section 4). Any leaf language that can name a signature scheme can carry it, as an alternative to a proof-of-break tripwire.</li>
+</ol>
+</div>
+
 <h2><span class="no">1</span>How it works</h2>
 <p><b>Why.</b> Bitcoin is moving to outputs that a quantum computer cannot attack at rest. The community's container for that is P2MR [1]: an output that stores only a Merkle root of spending paths, with no public key on chain. What goes <i>inside</i> each path is still open. Ladder Leaf is one answer: a small, fixed set of typed conditions that a wallet combines like the contacts of a ladder diagram. This section walks through the parts in the order a coin uses them, then shows how they work together.</p>
 
