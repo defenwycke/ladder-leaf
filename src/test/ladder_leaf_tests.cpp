@@ -79,7 +79,7 @@ struct Spend {
     uint256 Sighash() const
     {
         PrecomputedTransactionData txdata;
-        txdata.Init(tx, std::vector<CTxOut>{spent});
+        txdata.Init(tx, std::vector<CTxOut>{spent}, /*force=*/true); // no witness yet
         ScriptExecutionData ed;
         ed.m_annex_init = true;
         ed.m_annex_present = false;
@@ -150,8 +150,15 @@ BOOST_AUTO_TEST_CASE(schnorr_sig_hash_and_timelocks)
     bad[0] ^= 1;
     CHECK_ERR(s.Run({preimage, bad, {}, {}}), SCRIPT_ERR_SCHNORR_SIG);
 
+    // Validly signed, but the sequence is below OLDER(5) / the locktime below AFTER(100).
     Spend early{s.leaf, /*sequence=*/4, /*locktime=*/100};
-    CHECK_ERR(early.Run({preimage, sig, {}, {}}), SCRIPT_ERR_UNSATISFIED_LOCKTIME);
+    valtype sig_early(64);
+    BOOST_REQUIRE(key.SignSchnorr(early.Sighash(), sig_early, nullptr, uint256::ONE));
+    CHECK_ERR(early.Run({preimage, sig_early, {}, {}}), SCRIPT_ERR_UNSATISFIED_LOCKTIME);
+    Spend before{s.leaf, /*sequence=*/5, /*locktime=*/99};
+    valtype sig_before(64);
+    BOOST_REQUIRE(key.SignSchnorr(before.Sighash(), sig_before, nullptr, uint256::ONE));
+    CHECK_ERR(before.Run({preimage, sig_before, {}, {}}), SCRIPT_ERR_UNSATISFIED_LOCKTIME);
 }
 
 BOOST_AUTO_TEST_CASE(scheme_live_contact)
