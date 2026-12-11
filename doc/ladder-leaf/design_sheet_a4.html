@@ -334,7 +334,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </figure>
 
 
-<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,461 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
+<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,464 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
 
 <h2><span class="no">5</span>Open problems and proposed answers</h2>
 <ol>
@@ -361,6 +361,21 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <p><b>Hash locks are simpler.</b> <code>sha256(H)</code> checks the preimage directly against the payment hash, with no HASH160 step.</p>
 <p><b>Per update.</b> The counterparty signs the commitment and one tree root over every HTLC transaction (SINGLE|ACP base hashtype), so commitment_signed carries two stateless signatures instead of 1 + n. Leaves follow BOLT 3 output order, padded with zero hashes to a power of two; a single HTLC uses depth 1.</p>
 <p><b>Force-close.</b> The HTLC transactions are combined into one transaction; one input carries the tree signature and each other input a claim of 4 + 32·d bytes. Measured on regtest with three HTLC-style inputs (SINGLE|ACP, depth 2): the combined transaction is 1,801 vB, against 1,554 vB for one stateless spend alone, so each further input costs about 124 vB instead of about 1,554. Each extra tree level adds 32 bytes, 8 vB, per claim. A claim with no signature in its transaction is refused. A single tree signature over three separate transactions (stateful key) cost 284 vB each against 271 vB plain.</p>
+<p><b>A whole channel, measured.</b> The prototype's Lightning test (<code>feature_ladder_lightning.py</code>) builds a channel from the policies above with SHRINCS channel keys, signing stateless, and mines or relays every transaction. Table 5 lists the sizes. Every SHRINCS signature here is a 5,777-byte stateless one, which is why each single-signature spend is about 1,560 vB; Section 5 explains why channels cannot use the stateful form. The combined second stages show the tree saving: three HTLC spends signed by both parties cost 3,401 vB, close to the cost of one.</p>
+<div class="scroll"><table>
+<caption><b>Table 5.</b> A Ladder Lightning channel on regtest, SHRINCS keys signing stateless.</caption>
+<thead><tr><th>Transaction</th><th class="n">vB</th></tr></thead>
+<tbody>
+<tr><td>Commitment: funding 2-of-2 spend, 8 outputs (to_local, to_remote, 3 offered and 1 received HTLC, 2 anchors)</td><td class="n">3,313</td></tr>
+<tr><td>Cooperative close, 2 outputs</td><td class="n">3,055</td></tr>
+<tr><td>Three HTLC second stages combined (two timeouts, one success; one tree signature per party, claims on the rest)</td><td class="n">3,401</td></tr>
+<tr><td>Revocation (penalty) spend of to_local</td><td class="n">1,579</td></tr>
+<tr><td>Offered HTLC claimed with the preimage</td><td class="n">1,587</td></tr>
+<tr><td>to_remote after its 1-block delay</td><td class="n">1,556</td></tr>
+<tr><td>Second-stage output on its delayed path</td><td class="n">1,564</td></tr>
+<tr><td>Two anchors, one by key and one by anyone after 16 blocks (mined)</td><td class="n">1,581</td></tr>
+</tbody></table></div>
+<p>These are large next to today's channels: a post-quantum channel pays for its signatures on every on-chain step. Cooperative opens and closes cost two stateless signatures each; force-closes are where the tree signature helps most.</p>
 <p><b>Not covered by the first fork:</b> a key path or MuSig2-style shared key (a cooperative close spends the 2-of-2 with two signatures), adaptor signatures (so no PTLCs) and APO-style rebinding (so no LN-Symmetry). Gossip signatures grow with SHRINCS; that is a BOLT 7 matter.</p>
 
 <h2>Appendix A. Specification</h2>
@@ -431,14 +446,24 @@ signed = TaggedHash("LadderTree/Root", d ‖ node_d)</div>
 <caption><b>Table 4.</b> Lines added to Bitcoin Core v32.1, measured from the prototype's history.</caption>
 <thead><tr><th>Part</th><th class="n">Lines</th></tr></thead>
 <tbody>
-<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">2,059</td></tr>
+<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">2,062</td></tr>
 <tr><td>Consensus: SHRINCS verifier</td><td class="n">402</td></tr>
 <tr><td>Wallet tooling: policy language, RPC, SHRINCS signer</td><td class="n">948</td></tr>
-<tr><td>Unit tests, fuzz targets and benchmarks</td><td class="n">2,511</td></tr>
-<tr><td>Functional tests</td><td class="n">4,554</td></tr>
+<tr><td>Unit tests, fuzz targets and benchmarks</td><td class="n">2,537</td></tr>
+<tr><td>Functional tests</td><td class="n">4,733</td></tr>
 <tr><td>Core lines changed or removed</td><td class="n">33</td></tr>
 </tbody>
 </table></div>
+
+<h2>Appendix C. Wallet integration (proposed, not built)</h2>
+<p>The prototype compiles policies to addresses and signs in its tests, but has no wallet. This appendix sets out what a wallet needs, so the design can be checked against it. Nothing here is implemented yet.</p>
+<p><b>Addresses.</b> A Ladder output is a P2MR output: witness version 2 with a 32-byte Merkle root, encoded with bech32m as BIP 360 specifies (mainnet addresses start <code>bc1z</code>). Nothing about the address reveals that its leaves are Ladder leaves.</p>
+<p><b>Key derivation.</b> secp256k1 keys come from BIP 32 as today. SHRINCS and P-521 keys have no BIP 32 equivalent, so each is derived from a hardened BIP 32 child private key at a path set aside per scheme: the child key is hashed with a scheme tag into the 48-byte SHRINCS key-generation seed, or reduced to a P-521 scalar. A single seed backup then restores every key. The path layout and tags still need to be fixed in a BIP.</p>
+<p><b>No public derivation for SHRINCS.</b> A hash-based public key cannot be computed from a parent public key, so there is no SHRINCS <i>xpub</i>. A watch-only wallet, or a coordinator building multisig addresses, needs the signer to export a list of public keys ahead of time, the way some hardware wallets already export key pools. This is the largest change for wallet software.</p>
+<p><b>Descriptor.</b> A descriptor <code>mr(policy)</code> would carry the policy language used in Figure 9 and Section 6 (the prototype compiles it with the <code>compileladderpolicy</code> RPC), with keys written as BIP 32 paths for secp256k1 and as exported public keys, tagged with their scheme, for SHRINCS and P-521. Leaf weights for placing the everyday leaf shallow would be written miniscript-style, <code>or(9@a, 1@b)</code>.</p>
+<p><b>PSBT.</b> Per input: each leaf with its control block (as BIP 371 does for Taproot), signatures keyed by scheme, public key and leaf hash, the tree depth, index and path for tree mode, and the bitmap for batching. Per output: the leaves of any change output, so a signer can check it is paying itself.</p>
+<p><b>Signers.</b> A hardware signer shows each leaf's conditions before signing; a void contact is shown as "this path turns off if the network flags secp256k1". It keeps the SHRINCS stateful counter on the device, never in a backup, and signs stateless after any restore (Section 5). In tree mode it must be shown every transaction in the tree and compute the root itself, never sign a root handed to it. A signer that checks inputs one at a time must check batched inputs and tree claims against the whole transaction (Appendix A.2).</p>
+<p><b>Fees.</b> Because every condition has a fixed layout, a wallet knows the largest possible witness of each leaf before it signs and can price a spend exactly.</p>
 
 <h2>References</h2>
 <ol class="refs">
