@@ -233,7 +233,37 @@ td code,p code{font-size:12.5px;background:var(--tint);padding:0 3px;border-radi
 <tr><td>HTLC</td><td><code>SHA256(payment hash)</code> + <code>SIG(remote)</code>; timeout through a pre-signed second stage</td></tr>
 </tbody>
 </table>
-<p style="margin-top:8px">The leaf covers it; the work is in the BOLTs: revocation by secret instead of key arithmetic, no MuSig or PTLCs, and checking that SHRINCS state survives a busy channel. Penalty rungs never carry the contact.</p>
+<p style="margin-top:8px">The leaf covers it; the work is in the BOLTs: revocation by secret instead of key arithmetic, no MuSig or PTLCs. SHRINCS state is already there: the commitment number is the one-time leaf index. Measured: a stateful signature from a cached depth-20 tree takes 20.8&nbsp;&micro;s; a stateless one 100.5&nbsp;ms, too slow for routers. Penalty rungs never carry the contact.</p>
+</div>
+
+<div class="sec">
+<h2>Everyday spends cost what P2MR costs</h2>
+<table>
+<thead><tr><th>One Schnorr signature, 1 input, 1 output</th><th style="text-align:right">vB</th></tr></thead>
+<tbody>
+<tr><td>Taproot key path (today)</td><td style="text-align:right">111</td></tr>
+<tr><td>P2MR tapscript <code>&lt;key&gt; OP_CHECKSIG</code></td><td style="text-align:right">129</td></tr>
+<tr><td>Ladder <code>pk(key)</code></td><td style="text-align:right">129</td></tr>
+<tr><td>Ladder <code>and(live(secp256k1), pk(key))</code></td><td style="text-align:right">130</td></tr>
+</tbody>
+</table>
+<p style="margin-top:8px">The 18&nbsp;vB over Taproot is P2MR having no key path, in every P2MR design. The opt-in contact costs 1&nbsp;vB. Unused rungs cost nothing.</p>
+</div>
+
+<div class="sec">
+<h2>Size of the change</h2>
+<table>
+<thead><tr><th>Lines added to Bitcoin Core v32.1</th><th style="text-align:right">Ladder Leaf</th><th style="text-align:right">Taproot</th></tr></thead>
+<tbody>
+<tr><td>Output type (P2MR, BIP-360)</td><td style="text-align:right">523</td><td rowspan="2" style="text-align:right">774</td></tr>
+<tr><td>Leaf rules, batching, glue</td><td style="text-align:right">1,029</td></tr>
+<tr><td>Signature library</td><td style="text-align:right">402 SHRINCS</td><td style="text-align:right">850 Schnorr</td></tr>
+<tr><td><b>Consensus side</b></td><td style="text-align:right"><b>1,954</b></td><td style="text-align:right"><b>1,624</b></td></tr>
+<tr><td>Tests and benchmarks</td><td style="text-align:right">4,072</td><td style="text-align:right">3,809</td></tr>
+<tr><td>Wallet tooling (policy language, RPC, signer)</td><td style="text-align:right">898</td><td style="text-align:right">&ndash;</td></tr>
+</tbody>
+</table>
+<p style="margin-top:8px">Measured with <code>git diff</code>; Taproot is merge #19953 plus its secp256k1 modules. Our glue includes the placeholder PQ checksig opcode used by stand-alone batching. Only 32 lines of Core are changed or removed.</p>
 </div>
 
 <div class="foot"><span>Ladder Leaf design sheet, draft 1</span><span>Defenwycke, 11.12.2026</span><span>Byte values are placeholders</span></div>
