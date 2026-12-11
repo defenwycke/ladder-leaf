@@ -239,3 +239,23 @@ revoked state and loses the channel to the penalty. The rule is unchanged: never
 backup; static channel backups only ask the peer to force-close.
 
 **Bandwidth:** a depth-20 stateful signature is 854 B against 64 B today; a stateless one 5,777 B.
+
+## Why users would migrate (measured 11.12.2026, regtest, mined, one output)
+
+Devs want migration pulled by benefits, not pushed by deadlines. What Ladder Leaf offers a user:
+
+| Spend | Today / without Ladder | Ladder Leaf |
+|---|---|---|
+| Everyday Schnorr, 1 input | Taproot key path 111 vB; P2MR tapscript leaf 129 vB | `pk(key)` 129 vB; with `live(secp256k1)` 130 vB |
+| SHRINCS, 2 inputs | 511 vB (one signature each) | 350 vB batched (-31.5%) |
+| SHRINCS, 10 inputs | 2,341 vB | 827 vB batched (-64.7%), about 83 vB per input |
+| Stateless SHRINCS, 10 inputs | 15,134 vB | 2,106 vB (-86.1%) |
+
+- A Ladder rung costs the same as a plain P2MR tapscript leaf; the opt-in retirement contact costs
+  1 vB. The 18 vB over a Taproot key path is P2MR's cost (no key path), the same in the Core design.
+- Unused rungs cost nothing: keep spending with Schnorr, hold a PQ rung as insurance, pay for PQ
+  only when it is needed.
+- Batching brings a multi-input post-quantum spend close to today's per-input Schnorr cost. This is
+  the incentive no other design has.
+- `SCHEME_LIVE` is opt-in, chosen by whoever creates the output and fixed in its Merkle root.
+  Retirement never touches a rung without it: nothing is confiscated, and nobody is forced.

@@ -23,9 +23,9 @@ The test signs SHRINCS with the BIP reference (bips#2407) and checks, on two nod
 import hashlib
 
 from test_framework.blocktools import add_witness_commitment, create_block, create_coinbase
-from test_framework.key import compute_xonly_pubkey, sign_schnorr
+from test_framework.key import compute_xonly_pubkey, sign_schnorr, tweak_add_privkey
 from test_framework.messages import COutPoint, CTransaction, CTxIn, CTxInWitness, CTxOut, ser_string
-from test_framework.script import CScript, OP_2, TaggedHash, TaprootSignatureHash, taproot_construct
+from test_framework.script import CScript, LEAF_VERSION_TAPSCRIPT, OP_1, OP_2, OP_CHECKSIG, OP_FALSE, TaggedHash, TaprootSignatureHash, taproot_construct
 from test_framework import shrincs as SH
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -201,6 +201,51 @@ class LadderLeafTest(BitcoinTestFramework):
                 self.accept(t)
             self.log.info("  rung A refused by mempool and in a block; B, C (rescue) and hybrid spend")
 
+    # ------------------------------------------------------------------ everyday sizes
+
+    def compare_everyday_sizes(self):
+        """One Schnorr signature, one input, one output, mined: Taproot key path against P2MR forms.
+        The P2MR trees have two leaves each (the spent one and an unspendable sibling)."""
+        sk, x = self.schnorr_sk, self.schnorr_pk
+        dummy = ("Z", CScript([OP_FALSE]), LEAF_VERSION_TAPSCRIPT)
+        rows = []
+
+        # Taproot key path (no script tree).
+        info = taproot_construct(x)
+        coin = type("Plain", (), {})()
+        coin.spk = info.scriptPubKey
+        self.fund([coin])
+        tx = self.new_tx([coin])
+        msg = TaprootSignatureHash(tx, [coin.txout], hash_type=0, input_index=0)
+        tx.wit.vtxinwit[0].scriptWitness.stack = [sign_schnorr(tweak_add_privkey(sk, info.tweak), msg)]
+        rows.append(("Taproot key path", self.accept(tx)))
+
+        # P2MR tapscript leaf <x> OP_CHECKSIG.
+        script = CScript([x, OP_CHECKSIG])
+        t = taproot_construct(x, [("S", script), dummy])
+        coin = type("Plain", (), {})()
+        coin.spk = CScript([OP_2, t.merkle_root])
+        self.fund([coin])
+        tx = self.new_tx([coin])
+        msg = TaprootSignatureHash(tx, [coin.txout], hash_type=0, input_index=0, scriptpath=True, leaf_script=script, codeseparator_pos=0xFFFFFFFF)
+        tx.wit.vtxinwit[0].scriptWitness.stack = [sign_schnorr(sk, msg), script, bytes([LEAF_VERSION_TAPSCRIPT | 1]) + t.leaves["S"].merklebranch]
+        rows.append(("P2MR tapscript <key> OP_CHECKSIG", self.accept(tx)))
+
+        # Ladder rungs, with and without the SCHEME_LIVE contact.
+        for label, rung, live in (("Ladder pk(key)", leaf(cond(SIG, bytes([SECP256K1]) + x)), False),
+                                  ("Ladder and(live(secp256k1),pk(key))", leaf(cond(SCHEME_LIVE, bytes([SECP256K1])), cond(SIG, bytes([SECP256K1]) + x)), True)):
+            coin = Coin([("R", rung), ("Z", leaf(cond(SHA256, bytes(32))))])
+            self.fund([coin])
+            tx = self.new_tx([coin])
+            m = self.sighash(tx, [coin], 0, "R")
+            items = [b'', sign_schnorr(sk, m)] if live else [sign_schnorr(sk, m)]
+            self.set_witness(tx, 0, coin, "R", items)
+            rows.append((label, self.accept(tx)))
+
+        self.log.info("  Everyday Schnorr spend, 1 input 1 output (vbytes):")
+        for label, vb in rows:
+            self.log.info(f"    {label:<40} {vb:>4}")
+
     # ------------------------------------------------------------------ template
 
     def template_coin(self, template_hash):
@@ -306,6 +351,7 @@ class LadderLeafTest(BitcoinTestFramework):
         assert_equal(node.validateaddress(compiled["address"])["scriptPubKey"], hand.spk.hex())
 
         self.log.info("Before retirement and before TEMPLATE activates:")
+        self.compare_everyday_sizes()
         self.check_rungs(retired=False)
         self.check_template(active=False)
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])

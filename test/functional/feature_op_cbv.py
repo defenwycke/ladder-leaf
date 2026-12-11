@@ -4,11 +4,12 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test OP_CBV (one post-quantum signature for several inputs) on regtest.
 
-Each coin has one leaf: <batch key> OP_CHECKSIG_PQ, batch key = 0xb0 || SHA256(K), where
+Each coin has one leaf: <batch key> OP_CHECKSIG_PQ, batch key = 0xb1 || SHA256(K), where
 OP_CHECKSIG_PQ is a placeholder for the post-quantum checksig Bitcoin adopts. One input carries
 K || signature || bitmap (K signs the whole transaction, its own index and the inputs it
-authorises); the other authorised inputs carry the 1-byte signature 0x01. Signatures are made with
-a pure-Python FIPS 205 implementation, and the message is computed independently of the node.
+authorises); the other authorised inputs carry the 1-byte signature 0x01. K is a SHRINCS key
+(bips#2407); signatures are made with the BIP's Python reference (stateful leaves of a small
+balanced tree, then stateless), and the message is computed independently of the node.
 
 Node 0 runs with parallel script checks, node 1 with -par=1 (inline checks), so every block is
 validated through both code paths.
@@ -43,17 +44,17 @@ from test_framework.script import (
     ser_string,
 )
 from test_framework.key import compute_xonly_pubkey
-from test_framework.slhdsa import SLH_DSA
+from test_framework import shrincs as SH
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_greater_than
 from test_framework.wallet import MiniWallet
 
 # Provisional opcodes and hash type, see src/script/script.h and interpreter.h.
 OP_CHECKSIG_PQ = CScriptOp(0xd0)
-CBV_BATCH_KEY_TYPE = 0xb0
+CBV_BATCH_KEY_TYPE = 0xb1
 CBV_BATCHED = b'\x01'
 CONTROL_BYTE = LEAF_VERSION_TAPSCRIPT | 1
-SLH = SLH_DSA('SLH-DSA-SHA2-128s')
+SHRINCS_TREE = bytes([SH.FXMSS_SHAPE_BALANCED, 6])  # 64 stateful signatures per key, then stateless
 
 
 def tapleaf_hash(script):
@@ -100,25 +101,29 @@ def wallet_derive(tag, nonce):
 
 class PQKey:
     def __init__(self, seed_byte):
-        self.pk, self.sk = SLH.slh_keygen_internal(bytes([seed_byte]) * 16, bytes([seed_byte + 1]) * 16, bytes([seed_byte + 2]) * 16)
+        self.sk, self.pk = SH.shrincs_keygen(bytes([seed_byte]) * 16 + bytes([seed_byte + 1]) * 16 + bytes([seed_byte + 2]) * 16, SHRINCS_TREE)
+        self.ctr = 0
         self.id = sha256(self.pk)  # key id named by batch leaves
 
     def sign(self, msg32):
-        return SLH.slh_sign(msg32, b'', self.sk)
+        sig = SH.shrincs_sign(msg32, b'', self.sk, self.ctr, None)
+        self.ctr += 1
+        return sig
 
     @staticmethod
     def derived(j):
         """Window key j from the wallet secret (in a real wallet: derived from the seed)."""
         k = PQKey.__new__(PQKey)
         seed = wallet_derive(b"OP_CBV/window-key", j)
-        k.pk, k.sk = SLH.slh_keygen_internal(seed[:16], seed[16:32], hashlib.sha256(seed).digest()[:16])
+        k.sk, k.pk = SH.shrincs_keygen(seed + hashlib.sha256(seed).digest()[:16], SHRINCS_TREE)
+        k.ctr = 0
         k.id = sha256(k.pk)
         return k
 
 
 class Coin:
     """An output with one post-quantum leaf for key K: <batch key> OP_CHECKSIG_PQ, where batch key =
-    0xb0 || SHA256(K) (or, with individual=True, the plain leaf <K> OP_CHECKSIG_PQ, for comparison).
+    0xb1 || SHA256(K) (or, with individual=True, the plain leaf <K> OP_CHECKSIG_PQ, for comparison).
       p2mr (default): P2MR, root = branch(leaf, R) with a per-address sibling R from the wallet
         secret (a depth-zero P2MR tree would be anyone-can-spend).
       p2trv2: stand-in for P2TRv2 (node needs -test=pqtaproot): a Taproot output with a per-address
@@ -329,7 +334,7 @@ class OPCBVTest(BitcoinTestFramework):
         while True:
             tx = self.spend(coins[:n], fee_sat=n * 100)
             for i, c in enumerate(coins[:n]):
-                tx.wit.vtxinwit[i].scriptWitness.stack = ([b'\x00' * (32 + 7856 + (n + 7) // 8), c.leaf, c.control] if i == 0
+                tx.wit.vtxinwit[i].scriptWitness.stack = ([b'\x00' * (48 + 1 + 16 + 1 + 2 + SH.WOTS_C_CHAINS_SIZE + 16 * SHRINCS_TREE[1] + (n + 7) // 8), c.leaf, c.control] if i == 0
                                                           else [CBV_BATCHED, c.leaf, c.control])
             if tx.get_weight() <= max_weight:
                 return self.witness_batched(self.spend(coins[:n], fee_sat=n * 100), coins[:n], key)

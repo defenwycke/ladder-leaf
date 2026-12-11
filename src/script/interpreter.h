@@ -325,22 +325,25 @@ inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + TAPROOT
 
 /** PLACEHOLDER post-quantum checksig constants. */
 //! Size limit for the single witness element of a <pubkey> OP_CHECKSIG_PQ leaf: covers an OP_CBV
-//! signature (32-byte key, 7,856-byte signature, bitmap for the largest possible transaction).
-inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 32 + 7856 + 3072;
-//! Validation weight per non-empty OP_CHECKSIG_PQ with a known key type. Placeholder.
-inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SIGOP = 1000;
+//! signature (48-byte SHRINCS key, 5,777-byte stateless signature, bitmap for the largest
+//! possible transaction).
+inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 48 + 5777 + 3072;
+//! Validation weight per verified SHRINCS signature, scaled from BIP342's 50 per Schnorr check by
+//! measured verify time on the portable SHA256 code (bench/shrincs.cpp, 11.12.2026): Schnorr 31.6 us,
+//! stateful 56.2 us (x1.8, rounded up to 100), stateless 429.2 us (x13.6, rounded up to 700).
+//! Used by OP_CHECKSIG_PQ and by Ladder Leaf.
+inline constexpr int64_t VALIDATION_WEIGHT_PER_SHRINCS_STATEFUL = 100;
+inline constexpr int64_t VALIDATION_WEIGHT_PER_SHRINCS_STATELESS = 700;
 
 /** OP_CBV constants (PROVISIONAL values). */
-inline constexpr uint8_t CBV_BATCH_KEY_TYPE = 0xb0; //!< batch key = CBV_BATCH_KEY_TYPE || SHA256(K), K SLH-DSA-SHA2-128s
-inline constexpr uint8_t CBV_BATCH_KEY_TYPE_SHRINCS = 0xb1; //!< the same with K a 48-byte SHRINCS key
+inline constexpr uint8_t CBV_BATCH_KEY_TYPE = 0xb1; //!< batch key = CBV_BATCH_KEY_TYPE || SHA256(K), K a 48-byte SHRINCS key
 inline constexpr size_t CBV_BATCH_KEY_SIZE = 33;
-inline constexpr size_t CBV_KEY_SIZE = 32;          //!< K, an SLH-DSA-SHA2-128s public key
 
 /** OP_CBV: the size of K for a batch key type, or nullopt if the type is not a batch key. */
 std::optional<size_t> CBVKeyScheme(uint8_t key_type);
-/** Whether a post-quantum signature size fits the scheme named by the public key size
- *  (32 bytes SLH-DSA-SHA2-128s, 48 bytes SHRINCS). */
-bool PQSignatureSizeOK(size_t pubkey_size, size_t sig_size);
+/** Whether a post-quantum signature has exactly the length its scheme (named by the public key
+ *  size; 48 bytes: SHRINCS, the only one) and its indicator byte require. */
+bool PQSignatureSizeOK(size_t pubkey_size, std::span<const unsigned char> sig);
 inline constexpr uint8_t CBV_BATCHED = 0x01;        //!< the 1-byte signature of a batched input
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.

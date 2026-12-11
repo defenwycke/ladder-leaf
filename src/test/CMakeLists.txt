@@ -159,7 +159,6 @@ target_json_data_sources(test_bitcoin
   data/p2mr_pqc_construction.json
   data/p2mr_spending.json
   data/script_tests.json
-  data/slhdsa_sha2_128s_sigver.json
   data/shrincs_vectors.json
   data/shrincs_sign_vectors.json
   data/sighash.json

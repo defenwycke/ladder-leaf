@@ -8,7 +8,7 @@
 #include <hash.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
-#include <script/pqsig.h>
+#include <crypto/shrincs.h>
 #include <script/script.h>
 #include <script/script_error.h>
 #include <test/util/setup_common.h>
@@ -20,6 +20,7 @@
 
 #include <array>
 #include <optional>
+#include <memory>
 #include <vector>
 
 BOOST_FIXTURE_TEST_SUITE(op_cbv_tests, BasicTestingSetup)
@@ -50,15 +51,22 @@ valtype Bitmap(size_t n_inputs, std::initializer_list<size_t> set)
     return b;
 }
 
-//! A deterministic SLH-DSA-SHA2-128s key pair K.
+//! A deterministic SHRINCS key pair K (balanced depth-6 tree: 64 stateful signatures, then the
+//! signer falls back to stateless ones).
 struct PQKey {
-    valtype sk, pk;
+    shrincs::SecKey sk;
+    valtype pk;
+    std::unique_ptr<shrincs::StatefulSigner> signer;
+    mutable uint64_t ctr{0};
     explicit PQKey(uint8_t seed_byte)
     {
-        std::array<unsigned char, 48> seed;
-        seed.fill(seed_byte);
-        std::tie(sk, pk) = pqsig::KeygenSLHDSA128s(seed);
+        const auto keys{shrincs::KeyGen(valtype(48, seed_byte), shrincs::SHAPE_BALANCED, 6)};
+        assert(keys);
+        sk = keys->first;
+        pk.assign(keys->second.begin(), keys->second.end());
+        signer = std::make_unique<shrincs::StatefulSigner>(sk);
     }
+    valtype Sign(const uint256& msg) const { return signer->Sign(ctr++, msg, {}); }
     //! The batch key, CBV_BATCH_KEY_TYPE || SHA256(K).
     valtype BatchKey() const
     {
@@ -112,7 +120,7 @@ struct Spend {
         PrecomputedTransactionData d;
         d.Init(tx, std::vector<CTxOut>{spent}, /*force=*/true);
         valtype sig{key.pk};
-        const valtype s{pqsig::SignSLHDSA128s(key.sk, SignatureHashAllTx(tx, d, in, bitmap))};
+        const valtype s{key.Sign(SignatureHashAllTx(tx, d, in, bitmap))};
         sig.insert(sig.end(), s.begin(), s.end());
         sig.insert(sig.end(), bitmap.begin(), bitmap.end());
         return sig;

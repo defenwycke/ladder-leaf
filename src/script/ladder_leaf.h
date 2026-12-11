@@ -82,8 +82,8 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
 //! (x1.8 -> 89, rounded up to 100); stateless 429.2 us (x13.6 -> 680, rounded up to 700).
 //! With SHA-NI the same checks take 14.6 us and 99.3 us.
 inline constexpr int64_t WEIGHT_SCHNORR = 50;
-inline constexpr int64_t WEIGHT_SHRINCS_STATEFUL = 100;
-inline constexpr int64_t WEIGHT_SHRINCS_STATELESS = 700;
+inline constexpr int64_t WEIGHT_SHRINCS_STATEFUL = VALIDATION_WEIGHT_PER_SHRINCS_STATEFUL;
+inline constexpr int64_t WEIGHT_SHRINCS_STATELESS = VALIDATION_WEIGHT_PER_SHRINCS_STATELESS;
 //! The weight for a SHRINCS signature, from its indicator byte.
 inline int64_t ShrincsWeight(uint8_t indicator) { return indicator == 255 ? WEIGHT_SHRINCS_STATELESS : WEIGHT_SHRINCS_STATEFUL; }
 

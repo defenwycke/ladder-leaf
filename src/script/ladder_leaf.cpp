@@ -204,7 +204,7 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             // OP_CBV's rule, bound to the Ladder context. A full signature is charged like SIG.
             if (item.size() > shrincs::PUBKEY_SIZE && !Charge(execdata, ShrincsWeight(item[shrincs::PUBKEY_SIZE]), serror)) return false;
             std::array<unsigned char, CBV_BATCH_KEY_SIZE> batch_key;
-            batch_key[0] = CBV_BATCH_KEY_TYPE_SHRINCS; // only active batch scheme
+            batch_key[0] = CBV_BATCH_KEY_TYPE; // only active batch scheme
             std::copy(c.payload.begin() + 1, c.payload.end(), batch_key.begin() + 1);
             if (!checker.CheckCBVBatch(item, batch_key, execdata, serror)) return false;
             break;

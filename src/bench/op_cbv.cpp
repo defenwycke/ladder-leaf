@@ -2,16 +2,16 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://opensource.org/license/mit/.
 
-// OP_CBV benchmarks: raw SLH-DSA-SHA2-128s and BIP340 verification on the same
-// machine (the basis for VALIDATION_WEIGHT_PER_PQ_SIGOP), full script verification of a P2MR
-// anchor input and of a batched input, and the transaction-level rule.
+// OP_CBV benchmarks: BIP340 verification (the baseline the SHRINCS weights in bench/shrincs.cpp are
+// scaled from), full script verification of a P2MR anchor input and of a batched input, and the
+// transaction-level rule.
 
 #include <bench/bench.h>
 #include <key.h>
 #include <primitives/transaction.h>
 #include <pubkey.h>
 #include <script/interpreter.h>
-#include <script/pqsig.h>
+#include <crypto/shrincs.h>
 #include <script/script.h>
 #include <script/sigcache.h>
 #include <uint256.h>
@@ -24,14 +24,18 @@ namespace {
 
 using valtype = std::vector<unsigned char>;
 
+//! A SHRINCS key K (balanced depth-6 tree, stateful signatures).
 struct PQFixture {
-    valtype sk, pk;
+    shrincs::SecKey sk;
+    valtype pk;
     PQFixture()
     {
-        std::array<unsigned char, 48> seed;
-        seed.fill(0x5a);
-        std::tie(sk, pk) = pqsig::KeygenSLHDSA128s(seed);
+        const auto keys{shrincs::KeyGen(valtype(48, 0x5a), shrincs::SHAPE_BALANCED, 6)};
+        assert(keys);
+        sk = keys->first;
+        pk.assign(keys->second.begin(), keys->second.end());
     }
+    valtype Sign(const uint256& msg) const { return shrincs::StatefulSigner{sk}.Sign(0, msg, {}); }
 };
 
 //! A P2MR spend of `n` coins with the leaf <batch key> OP_CHECKSIG_PQ (plus a blinding sibling)
@@ -60,7 +64,7 @@ struct CBVSpend {
         valtype bitmap((n + 7) / 8, 0);
         for (size_t i = 0; i < n; ++i) bitmap[i / 8] |= 1 << (i % 8);
         valtype sig{key.pk};
-        const valtype s{pqsig::SignSLHDSA128s(key.sk, SignatureHashAllTx(tx, d, 0, bitmap))};
+        const valtype s{key.Sign(SignatureHashAllTx(tx, d, 0, bitmap))};
         sig.insert(sig.end(), s.begin(), s.end());
         sig.insert(sig.end(), bitmap.begin(), bitmap.end());
         valtype control{static_cast<unsigned char>(TAPROOT_LEAF_TAPSCRIPT | 1)};
@@ -81,14 +85,6 @@ bool VerifyInput(const CBVSpend& s, PrecomputedTransactionData& txdata, unsigned
 }
 
 } // namespace
-
-static void PQVerifySLHDSA128s(benchmark::Bench& bench)
-{
-    const PQFixture key;
-    const uint256 msg{uint256::ONE};
-    const valtype sig{pqsig::SignSLHDSA128s(key.sk, msg)};
-    bench.run([&] { assert(pqsig::VerifySLHDSA128s(key.pk, sig, msg)); });
-}
 
 static void SchnorrVerifyBIP340(benchmark::Bench& bench)
 {
@@ -177,7 +173,6 @@ static void CheckCBVTransactionManyClaims(benchmark::Bench& bench)
     bench.run([&] { assert(CheckCBVTransaction(records) == CBVResult::OK); });
 }
 
-BENCHMARK(PQVerifySLHDSA128s);
 BENCHMARK(SchnorrVerifyBIP340);
 BENCHMARK(VerifyScriptP2MR_CBVAnchor);
 BENCHMARK(VerifyScriptP2MR_CBVAnchorCached);
