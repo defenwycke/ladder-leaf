@@ -190,3 +190,46 @@ What this means for us:
      now spends a rescue rung in the exact activation block).
   Open: transactions accepted under retired rules stay in the mempool if a reorg un-retires (and the
   reverse); a full design needs a mempool re-check when the Ladder flags change.
+
+## Lightning signature volume (11.12.2026)
+
+**Counted** (SHA256 compressions in the BIP reference, `doc/ladder-leaf/tools/`), **calibrated** by
+the measured stateless verify (3,373 compressions in 99.3 us with SHA-NI, 429.2 us without, so
+29.4 / 127 ns per compression). Times below are count x calibration: estimates, not a C signer.
+
+| Operation | Compressions | SHA-NI | Generic |
+|---|---|---|---|
+| Stateless sign | 3,391,983 | ~100 ms | ~430 ms |
+| Keygen, balanced tree depth 8 (256 leaves) | 845,308 | ~25 ms | ~107 ms |
+| Keygen, balanced depth 16 (65,536 leaves) | 68,475,388 | ~2.0 s | ~8.7 s |
+| Stateful verify | 504 | 14.6 us measured | 56.2 us measured |
+
+(The reference's stateful *sign* rebuilds the whole tree because it keeps no state; a real signer
+caches the tree, so a stateful signature is one WOTS+C signature plus a cached path.)
+
+**The load.** Every commitment update needs a signature from each side's funding key, and one per
+HTLC on the second-stage transactions. A forwarded payment costs each node about four commitment
+signatures (two rounds on each of two channels).
+
+**Finding 1: the commitment number is the stateful counter.** Lightning already numbers commitments
+monotonically, both peers agree on the number, and BOLT 2 requires retransmitting an identical
+`commitment_signed` after reconnecting. So the funding key's leaf index = the commitment number: no
+new state, and a resend signs the same message with the same leaf, which is safe. Depth 20 gives
+about a million updates per channel (keygen ~32 s SHA-NI, once per channel, in the background);
+past that, splice to a new funding key or use the stateless path. Signing is then cheap.
+
+**Finding 2: stateless for every update is too slow for routing nodes.** ~100 ms per signature means
+~400 ms CPU per forwarded payment per node with SHA-NI (~1.7 s without), against tens of
+microseconds today. Fine for a wallet, not for a busy router.
+
+**Finding 3: HTLC signatures need per-commitment keys.** Up to 483 HTLCs per commitment. A
+per-commitment HTLC key as a balanced depth-9 tree (512 leaves, keygen ~50 ms SHA-NI by the depth-8
+count x 2) covers one commitment, generated only when the commitment carries HTLCs.
+
+**Finding 4: the danger is the same one Lightning already has.** Restoring an old database and
+signing a *different* commitment at a used number reuses a one-time leaf; the peer can then forge
+the funding key and, holding its own key, take the channel. Today the same mistake broadcasts a
+revoked state and loses the channel to the penalty. The rule is unchanged: never run from an old
+backup; static channel backups only ask the peer to force-close.
+
+**Bandwidth:** a depth-20 stateful signature is 854 B against 64 B today; a stateless one 5,777 B.
