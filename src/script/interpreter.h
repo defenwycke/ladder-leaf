@@ -352,6 +352,9 @@ inline constexpr uint8_t LADDER_SIGHASH_TREE = 0x40;
 inline constexpr uint8_t LADDER_TREE_MAX_DEPTH = 16;
 //! The message a tree-mode SHRINCS signature signs, from one input's signature hash and its path.
 uint256 LadderTreeRoot(const uint256& sighash, uint8_t depth, uint16_t index, std::span<const unsigned char> path);
+//! The batch-record id of a tree root signed by a SHRINCS key: a tree claim in one input is covered
+//! by a full tree signature for the same key and root in another input of the same transaction.
+uint256 LadderTreeKeyId(std::span<const unsigned char> pubkey, const uint256& root);
 inline constexpr uint8_t BATCH_CLAIM = 0x01;        //!< the 1-byte signature of a batched input
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.

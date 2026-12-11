@@ -1612,6 +1612,12 @@ uint256 LadderTreeRoot(const uint256& sighash, uint8_t depth, uint16_t index, st
     return (HashWriter{HASHER_ROOT} << depth << node).GetSHA256();
 }
 
+uint256 LadderTreeKeyId(std::span<const unsigned char> pubkey, const uint256& root)
+{
+    static const HashWriter HASHER_KEY{TaggedHash("LadderTree/Key")};
+    return (HashWriter{HASHER_KEY} << pubkey << root).GetSHA256();
+}
+
 uint256 BatchContextKeyId(uint8_t context, const uint256& key_id)
 {
     static const HashWriter HASHER_BATCH_KEY{TaggedHash("Batch/ContextKey")};
@@ -1941,7 +1947,26 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<con
     // The SHRINCS indicator byte fixes the signature's own length, so the parse is unambiguous.
     // Tree mode (hashtype bit LADDER_SIGHASH_TREE): depth (1..16) || index (2 bytes LE, < 2^depth)
     // || depth sibling hashes follow, and the signature signs LadderTreeRoot of this input's hash.
+    // Tree claim: hashtype (tree bit set) || depth || index || path, with no signature (under 548
+    // bytes, so never a SHRINCS signature). It needs a full tree signature by the same key over
+    // the same root in another input of this transaction (checked by CheckBatchTransaction).
     if (sig.empty()) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    if (sig.size() < shrincs::STATEFUL_MIN_SIZE) {
+        if (sig.size() < 4 || !(sig[0] & LADDER_SIGHASH_TREE)) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        const uint8_t base{uint8_t(sig[0] & ~LADDER_SIGHASH_TREE)}, depth{sig[1]};
+        const uint16_t index{uint16_t(sig[2] | (sig[3] << 8))};
+        if (depth < 1 || depth > LADDER_TREE_MAX_DEPTH || sig.size() != 4 + 32 * size_t{depth}) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        if (depth < 16 && (index >> depth) != 0) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+        BatchRecord* record{GetBatchRecord()};
+        if (!record) return set_error(serror, SCRIPT_ERR_BATCH_NO_CONTEXT);
+        if (!this->txdata) return HandleMissingData(m_mdb);
+        uint256 sighash;
+        if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, base, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
+            return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        }
+        record->claims.push_back(LadderTreeKeyId(pubkey, LadderTreeRoot(sighash, depth, index, sig.subspan(4))));
+        return true;
+    }
     const size_t core_size{shrincs::SignatureSize(sig[0])};
     uint8_t hashtype{SIGHASH_DEFAULT};
     if (sig.size() > core_size + 1 && (sig[core_size] & LADDER_SIGHASH_TREE)) {
@@ -1957,7 +1982,12 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<con
         if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, base, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
             return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
         }
-        if (!VerifyPQSignature(sig.first(core_size), pubkey, LadderTreeRoot(sighash, depth, index, rest.subspan(3)))) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+        const uint256 root{LadderTreeRoot(sighash, depth, index, rest.subspan(3))};
+        if (!VerifyPQSignature(sig.first(core_size), pubkey, root)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+        // Offer this signature to tree claims in other inputs: it authorises every input.
+        if (BatchRecord* record{GetBatchRecord()}) {
+            record->provides.push_back({LadderTreeKeyId(pubkey, root), std::vector<unsigned char>((txTo->vin.size() + 7) / 8, 0xff)});
+        }
         return true;
     }
     if (sig.size() == core_size + 1) {

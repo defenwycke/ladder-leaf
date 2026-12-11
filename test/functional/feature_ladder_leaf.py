@@ -420,6 +420,38 @@ class LadderLeafTest(BitcoinTestFramework):
         self.log.info(f"  tree signature: one SHRINCS signature spent 3 transactions ({sizes[0]} vB each, plain {size_plain} vB); "
                       f"an outside transaction and a wrong index are refused")
 
+    def check_tree_claims(self):
+        """Force-close shape: HTLC claims signed SINGLE|ACP under one stateless tree signature, combined
+        into one transaction. Only the first input carries the signature; the others carry a claim."""
+        n = 3
+        coins = [Coin([("Q", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))]) for _ in range(n + 1)]
+        self.fund(coins)
+        tx = self.new_tx(coins[:n], outputs=[CTxOut(c.txout.nValue - 10_000, self.wallet.get_output_script()) for c in coins[:n]])
+        spent = [c.txout for c in coins[:n]]
+        HT = 0x83  # SIGHASH_SINGLE | ANYONECANPAY
+        msgs = [TaprootSignatureHash(tx, spent, hash_type=HT, input_index=i, scriptpath=True, leaf_script=coins[i].leaves["Q"],
+                                     codeseparator_pos=0xFFFFFFFF, leaf_ver=LEAF_VERSION) for i in range(n)]
+        depth = 2
+        paths = tree_paths([TaggedHash("LadderTree/Leaf", m) for m in msgs] + [b'\x00' * 32])
+        root = tree_root(msgs[0], depth, 0, paths[0])
+        sig = self.pq.sign(root, stateless=True)
+        claim = lambda i: bytes([0x40 | HT, depth]) + i.to_bytes(2, "little") + paths[i]
+        # Claims alone, with no full signature in the transaction, are refused.
+        alone = self.new_tx(coins[1:n], outputs=tx.vout[1:n])
+        for j, i in enumerate(range(1, n)):
+            self.set_witness(alone, j, coins[i], "Q", [claim(i)])
+        self.reject(alone, "batch-missing-signature")
+        self.set_witness(tx, 0, coins[0], "Q", [sig + claim(0)[:1] + claim(0)[1:]])
+        for i in range(1, n):
+            self.set_witness(tx, i, coins[i], "Q", [claim(i)])
+        size_claims = self.accept(tx)
+        # The same spends, each carrying the full signature.
+        full = self.new_tx(coins[n:], fee=10_000)
+        self.set_witness(full, 0, coins[n], "Q", [self.pq.sign(self.sighash(full, [coins[n]], 0, "Q"), stateless=True)])
+        size_one_full = self.accept(full)
+        self.log.info(f"  tree claims: {n} HTLC-style inputs under one stateless signature, combined: {size_claims} vB "
+                      f"(one stateless spend alone {size_one_full} vB); claims without a signature are refused")
+
     def check_reserved(self):
         coin = Coin([("R", leaf(cond(RESERVED, b'\x01' * 20), cond(SHA256, sha256(b"x")))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
         self.fund([coin])
@@ -504,6 +536,7 @@ class LadderLeafTest(BitcoinTestFramework):
         self.check_multi()
         self.check_reserved()
         self.check_tree_signature()
+        self.check_tree_claims()
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
 
         self.log.info("Mine through signalling until both deployments are active")
