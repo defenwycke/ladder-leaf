@@ -52,10 +52,19 @@ li{margin-bottom:4px;text-align:justify}
 <div class="abstract"><b>Abstract</b>
 Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
 
+<h2><span class="no">1</span>How it works</h2>
+<p><b>Why.</b> Bitcoin is moving to outputs that a quantum computer cannot attack at rest. The community's container for that is P2MR [1]: an output that stores only a Merkle root of spending paths, with no public key on chain. What goes <i>inside</i> each path is still open. Ladder Leaf is one answer: a small, fixed set of typed conditions that a wallet combines like the contacts of a ladder diagram. This section walks through the parts in the order a coin uses them, then shows how they work together.</p>
+
+<p><b>The output and its leaves (Figure 1).</b> A Ladder Leaf output is an ordinary P2MR output: <code>OP_2</code> followed by a 32-byte root. The root is built from a tree of leaves, and each leaf is one complete way to spend the coin. To spend, the owner picks one leaf, satisfies it, and reveals it together with the sibling hashes that rebuild the root. Every other leaf stays a hash and never appears on chain, so unused spending paths reveal nothing and cost only one 32-byte hash per tree level on the path that is spent.</p>
+
 <figure>
 <img src="social_d.png" alt="A P2MR output: a 32-byte root over a tree of four leaves. Leaf A, everyday, holds an optional void switch and a secp256k1 key and is the one spent; leaves B and C are doubles and leaf D is a triple, all hidden. The witness carries the secp256k1 signature, leaf A and two sibling hashes." style="width:100%;border:1px solid #ddd">
 <figcaption><b>Figure 1.</b> Anatomy of a spend. The output carries only a Merkle root. Spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root; the other leaves never appear on chain. Figure 4 shows the same output after the secp256k1 void flag activates.</figcaption>
 </figure>
+
+<p><b>Inside a leaf: rungs and conditions (Figure 2).</b> A leaf is a list of conditions, at most sixteen. Read the leaf as a rung of a ladder diagram: its conditions are contacts in series, so every one must hold, and the leaves of an output are rungs in parallel, so any one of them spends. There are seven kinds of condition: a signature (<code>pk</code>), a k-of-n signature set (<code>multi</code>), a batch claim (<code>batch</code>), a relative or absolute timelock (<code>older</code>, <code>after</code>), a hash preimage (<code>sha256</code>), and the void contact (<code>void</code>). Each condition has a fixed layout and takes exactly one witness item, so a node can check a leaf's size and shape before running anything.</p>
+
+<p><b>Three signature schemes.</b> Each signature condition names its scheme. secp256k1 Schnorr (magenta) is today's key: small and cheap. P-521 Schnorr (yellow) is the larger elliptic curve the Core design adds as a hedge against a classical attack on secp256k1. SHRINCS (cyan) is hash-based and quantum-safe, but its signatures are large. Schemes can be mixed in one leaf; such a leaf can only be forged if every scheme in it is broken.</p>
 
 <figure>
 <svg viewBox="0 0 760 316" role="img" aria-label="Figure 2: a ladder diagram with four rungs between two rails. Rung A: a normally closed void contact for secp256k1 in series with a Schnorr key contact. Rung B: a SHRINCS key contact. Rung C: a 2-of-3 multi contact. Rung D: a batch contact. Each rung ends in a spend coil.">
@@ -95,6 +104,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </svg>
 <figcaption><b>Figure 2.</b> One output as a ladder diagram. Each rung is a leaf; the output is spendable if any rung conducts. Contacts on a rung are in series: every condition must hold. A signature condition is a normally open contact (closes when a valid signature is given). The void contact on rung A is normally closed (struck through): it conducts until secp256k1 is flagged. Magenta marks a secp256k1 key, yellow a P-521 key, cyan a SHRINCS (hash-based) key.</figcaption>
 </figure>
+
+<p><b>The void switch (Figures 3–5).</b> Elliptic-curve keys may one day be breakable. The void contact lets an owner decide, in advance, what should happen then. It is an optional condition, one per scheme: <code>void(secp256k1)</code>, <code>void(p521)</code>, <code>void(shrincs)</code>. Until the network flags that scheme it does nothing. If a soft fork later flags the scheme, every leaf carrying the matching contact stops working, for the owner and for any thief alike. Leaves without the contact are never touched, and coins that never opted in keep working at their owner's risk. The network therefore never takes or freezes anything: it only enforces a choice each owner made. The natural use is a cheap single-key leaf for daily spending, protected by the switch, next to a hybrid leaf that survives a break.</p>
 
 <figure>
 <svg viewBox="0 0 760 170" role="img" aria-label="Figure 3: two panels. Before the flag the void contact is closed and rung A conducts. After secp256k1 is flagged the contact is open and rung A is dead, while rung B still conducts.">
@@ -140,6 +151,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 
 
 
+<p><b>Batching (Figures 6–7).</b> A SHRINCS signature is hundreds to thousands of bytes, so a wallet spending many coins would pay for many of them. The <code>batch</code> condition lets one signature cover several inputs in the same transaction when they share a key. One input carries the key, the signature and a bitmap of the inputs it covers; every other covered input carries a one-byte claim. The signature commits to the whole transaction and to each covered input's leaf, so no claim can be lifted into another transaction.</p>
+
 <figure>
 <svg viewBox="0 0 760 196" role="img" aria-label="Figure 6: a transaction with ten inputs under one SHRINCS key. Input 1 carries the key, one signature and a bitmap of the inputs it covers; inputs 2 to 10 carry a one-byte claim. Ten coins cost 2,421 vB with one signature each and 907 vB batched.">
 <text x="20" y="18" font-size="13" font-style="italic">One transaction, ten inputs under key K</text>
@@ -169,6 +182,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <figcaption><b>Figure 7.</b> Batching in one picture: ten coins under one key, spent with a single SHRINCS signature. Measured on regtest.</figcaption>
 </figure>
 
+
+<p><b>Putting it together (Figures 8–9).</b> Because conditions combine freely, the same few parts express the Core design's leaf kinds and everyday wallets alike. A <i>single</i> leaf holds SHRINCS alone; a <i>double</i> adds P-521; a <i>triple</i> adds secp256k1 as well. An everyday wallet pairs a cheap secp256k1 leaf carrying <code>void(secp256k1)</code> with a double leaf that keeps working whichever scheme is flagged; cold storage can be one triple leaf, spent rarely. Each output is written as a short policy, such as <code>or(and(void(secp256k1),pk(A)), and(pk(Q),pk(A)))</code>, which the prototype compiles to an address.</p>
 
 <figure>
 <img src="social_c.png" alt="A P2MR output picks its leaves: single (SHRINCS), double (SHRINCS and P-521), triple (SHRINCS, P-521 and secp256k1), or everyday (secp256k1 with the optional void switch). Signature types: secp256k1 Schnorr 64 bytes, P-521 Schnorr 132 bytes, SHRINCS from 548 bytes." style="width:100%;border:1px solid #ddd">
@@ -236,7 +251,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <figcaption><b>Figure 9.</b> Outputs built from the same conditions. (a)–(c) The single, double and triple leaves of the Core design [5]: SHRINCS alone, with P-521, or with P-521 and secp256k1. A leaf with several schemes can only be forged if every one of them is broken, so it needs no void contact. Used alone, (c) is a cold-storage output: spent rarely, so its size hardly matters. (d) An everyday wallet: Schnorr alone for cheap daily spends, with the void contact the owner chose to add (struck through), and a double leaf that keeps working whichever scheme is flagged. The text under each diagram is the policy the prototype compiles to an address.</figcaption>
 </figure>
 
-<h2><span class="no">1</span>Encoding</h2>
+<h2><span class="no">2</span>Encoding</h2>
 <div class="grammar mono">leaf      = n  condition<sup>n</sup>                      1 ≤ n ≤ 16, at most 10,000 bytes
 condition = type  len  payload                  len: CompactSize, fixed per type
 witness   = item<sup>n</sup>  leaf  control                one item per condition; no annex</div>
@@ -269,7 +284,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 </table></div>
 <p style="font-size:13.5px">Sizes in bytes. *OpenSSL's tuned P-521; the prototype's plain verifier takes 1,323 µs. SLH-DSA, ML-DSA and FALCON hold reserved scheme numbers without a verifier.</p>
 
-<h2><span class="no">2</span>Validation</h2>
+<h2><span class="no">3</span>Validation</h2>
 <ol>
 <li>Parse the leaf; check every payload layout and every witness item's size, reserved or not.</li>
 <li>Refuse an annex.</li>
@@ -278,7 +293,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <li>After all inputs have run, every batch claim must be covered by a signature in the same transaction.</li>
 </ol>
 
-<h2><span class="no">3</span>Void flags and later soft forks</h2>
+<h2><span class="no">4</span>Void flags and later soft forks</h2>
 <p>There is one contact and one flag per signature scheme: <code>void(secp256k1)</code>, <code>void(shrincs)</code> and <code>void(p521)</code>. The contact is opt-in and per leaf. An owner adds it to the leaves they want switched off if that scheme fails, and leaves it out elsewhere; a leaf with <code>pk(Schnorr)</code> and no contact spends with secp256k1 for as long as the owner likes. A flag affects only the contact for its own scheme.</p>
 <div class="scroll"><table>
 <caption><b>Table 3.</b> Which leaves a flag affects.</caption>
@@ -293,7 +308,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 </table></div>
 <p>Each flag is a deployment defined in the first fork and never active by default (Table 2). Activating a flag can only make spends invalid, so each flag is an ordinary soft fork; it affects only leaves whose owners included that contact. The reserved condition numbers work the same way: a later soft fork can give one a meaning, which only adds a requirement. The first fork contains no covenant.</p>
 
-<h2><span class="no">4</span>Measurements</h2>
+<h2><span class="no">5</span>Measurements</h2>
 <figure>
 <svg viewBox="0 0 760 236" role="img" aria-label="Figure 10: spend sizes in virtual bytes. Taproot key path 154, Ladder Schnorr leaf 173, Ladder SHRINCS leaf 334, P-521 leaf 155, SHRINCS plus P-521 leaf 321.">
 <g font-size="13">
@@ -311,7 +326,21 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <figcaption><b>Figure 10.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
 </figure>
 
-<h2><span class="no">5</span>Open problems and proposed answers</h2>
+<div class="scroll"><table>
+<caption><b>Table 4.</b> Lines added to Bitcoin Core v32.1, measured from the prototype's history.</caption>
+<thead><tr><th>Part</th><th class="n">Lines</th></tr></thead>
+<tbody>
+<tr><td>Consensus: P2MR, leaf rules, batching, void flags, P-521 verifier</td><td class="n">1,701</td></tr>
+<tr><td>Consensus: SHRINCS verifier</td><td class="n">350</td></tr>
+<tr><td>Wallet tooling: policy language, RPCs, SHRINCS signer</td><td class="n">1,245</td></tr>
+<tr><td>Unit tests and benchmarks</td><td class="n">2,514</td></tr>
+<tr><td>Functional tests</td><td class="n">4,450</td></tr>
+<tr><td>Core lines changed or removed</td><td class="n">33</td></tr>
+</tbody>
+</table></div>
+<p>For comparison, Taproot (BIP 340–342) added about 1,624 lines on its consensus side, including the Schnorr module of libsecp256k1. The multi condition measured: a 2-of-3 spend with Schnorr and P-521 signatures is 192 vB; with Schnorr and SHRINCS, 309 vB.</p>
+
+<h2><span class="no">6</span>Open problems and proposed answers</h2>
 <ol>
 <li><b>Pricing P-521.</b> One check costs about 13.5 Schnorr checks but brings only 132 witness bytes of budget. In a hybrid leaf the SHRINCS signature's bytes cover a fair price; a P-521-only leaf does not. Proposed: a fair weight per check plus a per-block cap on P-521 checks, set after measuring an optimised verifier (P-521's prime is a Mersenne prime, so its arithmetic can be made much faster than the prototype's).</li>
 <li><b>Lightning.</b> 483 HTLC signatures with SHRINCS come to about 412 KB per update, above the 65 KB message limit. Proposed: one signature over a Merkle root of all the HTLC transactions' signature hashes, each HTLC transaction carrying that signature and its inclusion path (about 288 B). An update then carries one signature; the extra bytes reach the chain only on a force-close. Fallback: a lower HTLC limit for post-quantum channels.</li>
