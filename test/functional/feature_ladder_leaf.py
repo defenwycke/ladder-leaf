@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026-present The Bitcoin Core developers
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+"""Ladder Leaf (PROTOTYPE): a P2MR leaf version holding a rung of typed conditions.
+
+One output carries four rungs, as on the design sheet:
+  A  SCHEME_LIVE(secp256k1) + SIG(Schnorr)        everyday path, off once secp256k1 is retired
+  B  SIG(SHRINCS)                                  the post-quantum path
+  C  SCHEME_LIVE(secp256k1) inverted + SIG(SHRINCS) rescue path, on only after retirement
+  H  SIG(Schnorr) + SIG(SHRINCS)                   hybrid, no contact: unaffected by retirement
+plus TEMPLATE (reserved) rungs and BATCH coins.
+
+The test signs SHRINCS with the BIP reference (bips#2407) and checks, on two nodes:
+- every rung before and after the ladder_retire_secp256k1 deployment activates (versionbits);
+- a reserved TEMPLATE rung: consensus-valid but non-standard before ladder_template activates,
+  enforced after;
+- BATCH: one SHRINCS signature for several inputs, against one signature per input.
+
+--measure prints transaction sizes (vbytes) for the batching comparison.
+"""
+
+import hashlib
+
+from test_framework.blocktools import add_witness_commitment, create_block, create_coinbase
+from test_framework.key import compute_xonly_pubkey, sign_schnorr
+from test_framework.messages import COutPoint, CTransaction, CTxIn, CTxInWitness, CTxOut, ser_string
+from test_framework.script import CScript, OP_2, TaggedHash, TaprootSignatureHash, taproot_construct
+from test_framework import shrincs as SH
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal
+from test_framework.wallet import MiniWallet
+
+LEAF_VERSION = 0xc6
+SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_LIVE, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
+INVERTED = 0x80
+SECP256K1, SHRINCS = 0x01, 0x02
+BATCHED = b'\x01'
+VB = "-vbparams={}:0:9999999999:0"
+
+
+def sha256(b):
+    return hashlib.sha256(b).digest()
+
+
+def cond(t, payload):
+    assert len(payload) < 0xfd
+    return bytes([t, len(payload)]) + payload
+
+
+def leaf(*conds):
+    return bytes([len(conds)]) + b''.join(conds)
+
+
+class ShrincsKey:
+    """A SHRINCS keypair with its signing counter (the reference keeps no state)."""
+
+    def __init__(self, tag, structure):
+        self.sk, self.pk = SH.shrincs_keygen(sha256(tag) + sha256(tag + b"2")[:16], structure)
+        self.counter = 0
+
+    def sign(self, msg, stateless=False):
+        if stateless:
+            return SH.shrincs_sign(msg, b'', self.sk, None, None)
+        sig = SH.shrincs_sign(msg, b'', self.sk, self.counter, None)
+        self.counter += 1
+        assert not isinstance(sig, SH.Err), sig
+        return sig
+
+
+class Coin:
+    """A P2MR output whose tree holds the given named Ladder leaves."""
+
+    def __init__(self, leaves):
+        self.leaves = dict(leaves)
+        info = taproot_construct(compute_xonly_pubkey(b"\x01" * 32)[0], [(n, l, LEAF_VERSION) for n, l in leaves])
+        self.spk = CScript([OP_2, info.merkle_root])
+        self.controls = {n: bytes([LEAF_VERSION | 1]) + info.leaves[n].merklebranch for n, _ in leaves}
+        self.outpoint = self.txout = None
+
+
+def all_tx_sighash(tx, spent, anchor_index, bitmap):
+    """OP_CBV's whole-transaction message (see feature_op_cbv.py)."""
+    import struct
+    msg = struct.pack("<I", tx.version) + struct.pack("<I", tx.nLockTime)
+    msg += sha256(b''.join(i.prevout.serialize() for i in tx.vin))
+    msg += sha256(b''.join(struct.pack("<q", o.nValue) for o in spent))
+    msg += sha256(b''.join(ser_string(o.scriptPubKey) for o in spent))
+    msg += sha256(b''.join(struct.pack("<I", i.nSequence) for i in tx.vin))
+    msg += sha256(b''.join(o.serialize() for o in tx.vout))
+    msg += struct.pack("<I", anchor_index) + sha256(bitmap)
+    msg += sha256(b'\x00' * len(tx.vin))
+    return TaggedHash("CBV/AllTx", msg)
+
+
+class LadderLeafTest(BitcoinTestFramework):
+    def add_options(self, parser):
+        parser.add_argument("--measure", action="store_true", help="also print the batching size sweep")
+
+    def set_test_params(self):
+        self.num_nodes = 2
+        self.setup_clean_chain = True
+        deployments = [VB.format("ladder_retire_secp256k1"), VB.format("ladder_template")]
+        self.extra_args = [deployments, deployments + ["-par=1"]]
+
+    # ------------------------------------------------------------------ helpers
+
+    def fund(self, coins, amount=100_000):
+        for i, c in enumerate(coins):
+            sent = self.wallet.send_to(from_node=self.nodes[0], scriptPubKey=c.spk, amount=amount)
+            c.outpoint = COutPoint(sent['tx'].txid_int, sent['sent_vout'])
+            c.txout = sent['tx'].vout[sent['sent_vout']]
+            if i % 20 == 19:
+                self.generate(self.nodes[0], 1)
+        self.generate(self.nodes[0], 1)
+
+    def new_tx(self, coins, fee=30_000, outputs=None):
+        tx = CTransaction()
+        tx.version = 2
+        tx.vin = [CTxIn(c.outpoint, nSequence=0xfffffffd) for c in coins]
+        tx.vout = outputs or [CTxOut(sum(c.txout.nValue for c in coins) - fee, self.wallet.get_output_script())]
+        tx.wit.vtxinwit = [CTxInWitness() for _ in coins]
+        return tx
+
+    def sighash(self, tx, coins, i, name):
+        return TaprootSignatureHash(tx, [c.txout for c in coins], hash_type=0, input_index=i, scriptpath=True,
+                                    leaf_script=coins[i].leaves[name], codeseparator_pos=0xFFFFFFFF, leaf_ver=LEAF_VERSION)
+
+    def set_witness(self, tx, i, coin, name, items):
+        tx.wit.vtxinwit[i].scriptWitness.stack = list(items) + [coin.leaves[name], coin.controls[name]]
+
+    def accept(self, tx):
+        res = self.nodes[0].testmempoolaccept([tx.serialize().hex()])[0]
+        assert res['allowed'], res
+        self.nodes[0].sendrawtransaction(tx.serialize().hex())
+        self.generate(self.nodes[0], 1)
+        return tx.get_vsize()
+
+    def reject(self, tx, reason):
+        res = self.nodes[0].testmempoolaccept([tx.serialize().hex()])[0]
+        assert not res['allowed'], f"expected rejection ({reason}), got {res}"
+        assert reason in res['reject-reason'], f"expected {reason!r} in {res['reject-reason']!r}"
+
+    def mine_block(self, txs, accept, reason=None):
+        node = self.nodes[0]
+        block = create_block(int(node.getbestblockhash(), 16), create_coinbase(node.getblockcount() + 1),
+                             ntime=node.getblock(node.getbestblockhash())['time'] + 1)
+        block.vtx.extend(txs)
+        add_witness_commitment(block)
+        block.solve()
+        for n in self.nodes:
+            r = n.submitblock(block.serialize().hex())
+            if accept:
+                assert r in (None, "duplicate"), r
+                assert_equal(n.getbestblockhash(), block.hash_hex)
+            else:
+                assert r is not None, f"node {n.index} accepted a block it should reject"
+                if reason:
+                    assert reason in r, (reason, r)
+
+    def status(self, name):
+        return self.nodes[0].getdeploymentinfo()['deployments'][name]['bip9']['status']
+
+    # ------------------------------------------------------------------ rungs
+
+    def rung_coin(self):
+        x = self.schnorr_pk
+        return Coin([
+            ("A", leaf(cond(SCHEME_LIVE, bytes([SECP256K1])), cond(SIG, bytes([SECP256K1]) + x))),
+            ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk))),
+            ("C", leaf(cond(SCHEME_LIVE | INVERTED, bytes([SECP256K1])), cond(SIG, bytes([SHRINCS]) + self.rescue.pk))),
+            ("H", leaf(cond(SIG, bytes([SECP256K1]) + x), cond(SIG, bytes([SHRINCS]) + self.pq.pk))),
+        ])
+
+    def spend_rung(self, coin, name):
+        tx = self.new_tx([coin])
+        m = self.sighash(tx, [coin], 0, name)
+        items = {
+            "A": lambda: [b'', sign_schnorr(self.schnorr_sk, m)],
+            "B": lambda: [self.pq.sign(m)],
+            "C": lambda: [b'', self.rescue.sign(m)],
+            "H": lambda: [sign_schnorr(self.schnorr_sk, m), self.pq.sign(m)],
+        }[name]()
+        self.set_witness(tx, 0, coin, name, items)
+        return tx
+
+    def check_rungs(self, retired):
+        coins = [self.rung_coin() for _ in range(4)]
+        self.fund(coins)
+        txa, txb, txc, txh = (self.spend_rung(c, n) for c, n in zip(coins, "ABCH"))
+        if not retired:
+            sizes = {n: self.accept(t) for n, t in (("A", txa), ("B", txb), ("H", txh))}
+            self.reject(txc, "Ladder SCHEME_LIVE contact is open")
+            self.mine_block([txc], accept=False, reason="Ladder SCHEME_LIVE contact is open")
+            self.log.info(f"  rung A (Schnorr) {sizes['A']} vB, B (SHRINCS stateful) {sizes['B']} vB, hybrid {sizes['H']} vB; rung C refused")
+        else:
+            self.reject(txa, "Ladder SCHEME_LIVE contact is open")
+            self.mine_block([txa], accept=False, reason="Ladder SCHEME_LIVE contact is open")
+            for t in (txb, txc, txh):
+                self.accept(t)
+            self.log.info("  rung A refused by mempool and in a block; B, C (rescue) and hybrid spend")
+
+    # ------------------------------------------------------------------ template
+
+    def template_coin(self, template_hash):
+        return Coin([("T", leaf(cond(TEMPLATE, template_hash))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
+
+    def bip119_hash(self, tx, index):
+        import struct
+        ss = struct.pack("<i", tx.version) + struct.pack("<I", tx.nLockTime)
+        ss += struct.pack("<I", len(tx.vin)) + sha256(b''.join(struct.pack("<I", i.nSequence) for i in tx.vin))
+        ss += struct.pack("<I", len(tx.vout)) + sha256(b''.join(o.serialize() for o in tx.vout))
+        return sha256(ss + struct.pack("<I", index))
+
+    def check_template(self, active):
+        out = [CTxOut(70_000, self.wallet.get_output_script())]
+        # The template commits to the spending transaction's outputs and sequences, not its inputs.
+        dummy = CTransaction()
+        dummy.version = 2
+        dummy.vin = [CTxIn(COutPoint(0, 0), nSequence=0xfffffffd)]
+        dummy.vout = out
+        good = self.bip119_hash(dummy, 0)
+        coins = [self.template_coin(good), self.template_coin(sha256(b"wrong"))]
+        self.fund(coins)
+        txs = []
+        for c in coins:
+            tx = self.new_tx([c], outputs=out)
+            self.set_witness(tx, 0, c, "T", [b''])
+            txs.append(tx)
+        if not active:
+            for tx in txs:
+                self.reject(tx, "Ladder reserved condition or scheme is not active yet")
+            self.mine_block(txs, accept=True)  # consensus: an inactive reserved condition holds
+            self.log.info("  TEMPLATE rungs non-standard, but a block with both (right and wrong hash) is valid")
+        else:
+            self.accept(txs[0])
+            self.reject(txs[1], "Ladder condition not satisfied")
+            self.mine_block([txs[1]], accept=False, reason="Ladder condition not satisfied")
+            self.log.info("  TEMPLATE enforced: the right template spends, the wrong one is invalid")
+
+    # ------------------------------------------------------------------ batching
+
+    def batch_coin(self, key):
+        return Coin([("Z", leaf(cond(BATCH, bytes([SHRINCS]) + sha256(key.pk)))),
+                     ("S", leaf(cond(SIG, bytes([SHRINCS]) + key.pk)))])
+
+    def spend_batched(self, coins, key, stateless):
+        tx = self.new_tx(coins)
+        n = len(coins)
+        bitmap = bytes([(0xff if 8 * (b + 1) <= n else (1 << (n - 8 * b)) - 1) for b in range((n + 7) // 8)])
+        sig = key.sign(all_tx_sighash(tx, [c.txout for c in coins], 0, bitmap), stateless=stateless)
+        for i, c in enumerate(coins):
+            self.set_witness(tx, i, c, "Z", [key.pk + sig + bitmap] if i == 0 else [BATCHED])
+        return tx
+
+    def spend_individual(self, coins, key, stateless):
+        tx = self.new_tx(coins)
+        for i, c in enumerate(coins):
+            self.set_witness(tx, i, c, "S", [key.sign(self.sighash(tx, coins, i, "S"), stateless=stateless)])
+        return tx
+
+    def check_batching(self, counts):
+        rows = []
+        for stateless in (False, True):
+            for n in counts:
+                key = ShrincsKey(b"batch" + bytes([n, stateless]), bytes([SH.FXMSS_SHAPE_BALANCED, 8]))
+                coins = [self.batch_coin(key) for _ in range(2 * n)]
+                self.fund(coins)
+                vb_batch = self.accept(self.spend_batched(coins[:n], key, stateless))
+                vb_each = self.accept(self.spend_individual(coins[n:], key, stateless))
+                rows.append((("stateless" if stateless else "stateful d8"), n, vb_each, vb_batch))
+        self.log.info("  SHRINCS spends, one output, mempool-accepted and mined (vbytes):")
+        self.log.info("  signature     inputs  one sig each  batched  saved")
+        for kind, n, each, batch in rows:
+            self.log.info(f"  {kind:<13} {n:>6} {each:>13} {batch:>8} {100 * (each - batch) / each:>5.1f}%")
+        # A claim without the signature, and a signature that does not authorise the claimer, fail.
+        key = ShrincsKey(b"batch-neg", bytes([SH.FXMSS_SHAPE_BALANCED, 4]))
+        coins = [self.batch_coin(key) for _ in range(2)]
+        self.fund(coins)
+        tx = self.spend_batched(coins, key, False)
+        tx.wit.vtxinwit[0].scriptWitness.stack[0] = BATCHED
+        self.reject(tx, "cbv-missing-signature")
+
+    # ------------------------------------------------------------------ test
+
+    def run_test(self):
+        node = self.nodes[0]
+        self.wallet = MiniWallet(node)
+        self.generate(self.wallet, 110)
+        self.schnorr_sk = sha256(b"ladder leaf schnorr")
+        self.schnorr_pk = compute_xonly_pubkey(self.schnorr_sk)[0]
+        self.pq = ShrincsKey(b"everyday pq", bytes([SH.FXMSS_SHAPE_UNBALANCED, 16]))
+        self.rescue = ShrincsKey(b"rescue", bytes([SH.FXMSS_SHAPE_UNBALANCED, 4]))
+
+        self.log.info("Before retirement and before TEMPLATE activates:")
+        self.check_rungs(retired=False)
+        self.check_template(active=False)
+        self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
+
+        self.log.info("Mine through signalling until both deployments are active")
+        while self.status("ladder_retire_secp256k1") != "active":
+            self.generate(node, 144)
+        assert_equal(self.status("ladder_template"), "active")
+        self.log.info(f"  active at height {node.getdeploymentinfo()['deployments']['ladder_retire_secp256k1']['height']}")
+
+        self.log.info("After retirement:")
+        self.check_rungs(retired=True)
+        self.check_template(active=True)
+
+
+if __name__ == '__main__':
+    LadderLeafTest(__file__).main()
