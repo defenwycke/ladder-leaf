@@ -50,7 +50,7 @@ li{margin-bottom:4px;text-align:justify}
 <p class="date">Draft, 11 December 2026</p>
 
 <div class="abstract"><b>Abstract</b>
-Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
+Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The void contact is offered as an optional add-on to the proposal: the rest of Ladder Leaf stands without it. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
 
 <h2><span class="no">1</span>How it works</h2>
 <p><b>Why.</b> Bitcoin is moving to outputs that a quantum computer cannot attack at rest. The community's container for that is P2MR [1]: an output that stores only a Merkle root of spending paths, with no public key on chain. What goes <i>inside</i> each path is still open. Ladder Leaf is one answer: a small, fixed set of typed conditions that a wallet combines like the contacts of a ladder diagram. This section walks through the parts in the order a coin uses them, then shows how they work together.</p>
@@ -106,6 +106,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </figure>
 
 <p><b>The void switch (Figures 3–5).</b> Elliptic-curve keys may one day be breakable. The void contact lets an owner decide, in advance, what should happen then. It is an optional condition, one per scheme: <code>void(secp256k1)</code>, <code>void(p521)</code>, <code>void(shrincs)</code>. Until the network flags that scheme it does nothing. If a soft fork later flags the scheme, every leaf carrying the matching contact stops working, for the owner and for any thief alike. Leaves without the contact are never touched, and coins that never opted in keep working at their owner's risk. The network therefore never takes or freezes anything: it only enforces a choice each owner made. The natural use is a cheap single-key leaf for daily spending, protected by the switch, next to a hybrid leaf that survives a break.</p>
+
+<p><b>An optional add-on to the proposal.</b> The void contact is separable. Ladder Leaf works without it, and it is offered as something the community may choose to include, not a requirement of the design. It costs one condition type, one deployment per scheme, and about 1 vB in a leaf that uses it. If it is left out, it can still be added later through a reserved condition slot (Section 4), but only coins created after that soft fork could carry it; including it in the first fork lets every migrated coin opt in from the start.</p>
 
 <figure>
 <svg viewBox="0 0 760 170" role="img" aria-label="Figure 3: two panels. Before the flag the void contact is closed and rung A conducts. After secp256k1 is flagged the contact is open and rung A is dead, while rung B still conducts.">
@@ -294,7 +296,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 </ol>
 
 <h2><span class="no">4</span>Void flags and later soft forks</h2>
-<p>There is one contact and one flag per signature scheme: <code>void(secp256k1)</code>, <code>void(shrincs)</code> and <code>void(p521)</code>. The contact is opt-in and per leaf. An owner adds it to the leaves they want switched off if that scheme fails, and leaves it out elsewhere; a leaf with <code>pk(Schnorr)</code> and no contact spends with secp256k1 for as long as the owner likes. A flag affects only the contact for its own scheme.</p>
+<p><i>This section describes the optional void add-on.</i> There is one contact and one flag per signature scheme: <code>void(secp256k1)</code>, <code>void(shrincs)</code> and <code>void(p521)</code>. The contact is opt-in and per leaf. An owner adds it to the leaves they want switched off if that scheme fails, and leaves it out elsewhere; a leaf with <code>pk(Schnorr)</code> and no contact spends with secp256k1 for as long as the owner likes. A flag affects only the contact for its own scheme.</p>
 <div class="scroll"><table>
 <caption><b>Table 3.</b> Which leaves a flag affects.</caption>
 <thead><tr><th>Leaf</th><th>secp256k1 flagged</th><th>SHRINCS flagged</th><th>P-521 flagged</th></tr></thead>
