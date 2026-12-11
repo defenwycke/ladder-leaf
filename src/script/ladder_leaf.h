@@ -76,9 +76,16 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
                  script_verify_flags flags, const BaseSignatureChecker& checker, ScriptExecutionData& execdata,
                  int64_t witness_size, ScriptError* serror);
 
-//! Validation weight charged per verified signature (placeholders, to be set from measurement).
+//! Validation weight per verified signature, scaled from BIP342's 50 per Schnorr check by measured
+//! verify time on the portable SHA256 code (no SHA-NI), the worst case a node may run on
+//! (bench/shrincs.cpp, AMD Ryzen 7 7730U, 11.12.2026): Schnorr 31.6 us; SHRINCS stateful 56.2 us
+//! (x1.8 -> 89, rounded up to 100); stateless 429.2 us (x13.6 -> 680, rounded up to 700).
+//! With SHA-NI the same checks take 14.6 us and 99.3 us.
 inline constexpr int64_t WEIGHT_SCHNORR = 50;
-inline constexpr int64_t WEIGHT_SHRINCS = 50;
+inline constexpr int64_t WEIGHT_SHRINCS_STATEFUL = 100;
+inline constexpr int64_t WEIGHT_SHRINCS_STATELESS = 700;
+//! The weight for a SHRINCS signature, from its indicator byte.
+inline int64_t ShrincsWeight(uint8_t indicator) { return indicator == 255 ? WEIGHT_SHRINCS_STATELESS : WEIGHT_SHRINCS_STATEFUL; }
 
 } // namespace ladder
 
