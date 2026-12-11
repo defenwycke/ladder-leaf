@@ -204,6 +204,12 @@ the measured stateless verify (3,373 compressions in 99.3 us with SHA-NI, 429.2 
 | Keygen, balanced depth 16 (65,536 leaves) | 68,475,388 | ~2.0 s | ~8.7 s |
 | Stateful verify | 504 | 14.6 us measured | 56.2 us measured |
 
+**Measured with the C++ signer** (`src/crypto/shrincs.cpp`, byte-identical to the BIP reference on 12
+vectors; `bench_bitcoin`, SHA-NI, AMD Ryzen 7 7730U, 11.12.2026): stateless sign **100.5 ms**;
+keygen balanced depth 16 **1.98 s**; stateful sign with a cached depth-20 tree **20.8 us**. The
+estimates above held to within 1%. Keygen for depth 20 is ~32 s by the same scaling (16x depth 16),
+not measured.
+
 (The reference's stateful *sign* rebuilds the whole tree because it keeps no state; a real signer
 caches the tree, so a stateful signature is one WOTS+C signature plus a cached path.)
 

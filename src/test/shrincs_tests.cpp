@@ -8,6 +8,7 @@
 // engine/quantum/testdata/bip2407_vectors.json); that set is 3.2 MB and is not vendored here.
 
 #include <crypto/shrincs.h>
+#include <test/data/shrincs_sign_vectors.json.h>
 #include <test/data/shrincs_vectors.json.h>
 #include <test/util/json.h>
 #include <test/util/setup_common.h>
@@ -44,6 +45,30 @@ BOOST_AUTO_TEST_CASE(shrincs_known_answers)
     }
     BOOST_CHECK_EQUAL(valid, 29U);
     BOOST_CHECK(stateless > 0);
+}
+
+// The C++ signer against the BIP reference: keys and signatures must match byte for byte.
+// Vectors: shrincs_keygen / shrincs_sign of bips#2407 (7bfbd444), deterministic mode, covering
+// balanced and unbalanced trees, the last stateful leaf, the stateless fallback once leaves run out,
+// a non-empty context and an unbalanced tree deeper than 64 (8-byte leaf index).
+BOOST_AUTO_TEST_CASE(shrincs_signer_matches_reference)
+{
+    const UniValue tests{read_json(json_tests::shrincs_sign_vectors)};
+    BOOST_REQUIRE_EQUAL(tests.size(), 12U);
+    for (size_t i = 0; i < tests.size(); ++i) {
+        const UniValue& t{tests[i]};
+        const auto seed{ParseHex(t["seed"].get_str())};
+        const auto msg{ParseHex(t["msg"].get_str())};
+        const auto ctx{ParseHex(t["ctx"].get_str())};
+        const auto keys{shrincs::KeyGen(seed, uint8_t(t["shape"].getInt<int>()), uint8_t(t["depth"].getInt<int>()))};
+        BOOST_REQUIRE(keys);
+        BOOST_CHECK_EQUAL(HexStr(keys->first), t["seckey"].get_str());
+        BOOST_CHECK_EQUAL(HexStr(keys->second), t["pubkey"].get_str());
+        const std::optional<uint64_t> ctr{t["ctr"].isNull() ? std::nullopt : std::optional<uint64_t>{t["ctr"].getInt<uint64_t>()}};
+        const auto sig{ctr ? shrincs::StatefulSigner{keys->first}.Sign(ctr, msg, ctx) : shrincs::SignStateless(keys->first, msg, ctx)};
+        BOOST_CHECK_MESSAGE(HexStr(sig) == t["sig"].get_str(), "signature differs from the reference, vector " << i);
+        BOOST_CHECK(shrincs::Verify(keys->second, msg, ctx, sig));
+    }
 }
 
 BOOST_AUTO_TEST_CASE(shrincs_size_errors)

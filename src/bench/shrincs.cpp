@@ -10,6 +10,9 @@
 #include <crypto/sha256.h>
 #include <crypto/shrincs.h>
 
+#include <array>
+#include <map>
+
 #include <cassert>
 #include <string_view>
 
@@ -45,7 +48,44 @@ static void ShrincsVerifyStateless(benchmark::Bench& bench) { Run(bench, "statel
 static void ShrincsVerifyStateful548GenericSHA256(benchmark::Bench& bench) { RunGeneric(bench, "stateful_d1"); }
 static void ShrincsVerifyStatelessGenericSHA256(benchmark::Bench& bench) { RunGeneric(bench, "stateless"); }
 
+//! Signing (the C++ signer; matches the BIP reference byte for byte, see shrincs_tests).
+static const shrincs::SecKey& BenchKey(uint8_t depth)
+{
+    static std::map<uint8_t, shrincs::SecKey> keys;
+    auto it{keys.find(depth)};
+    if (it == keys.end()) {
+        std::array<unsigned char, 48> seed{};
+        seed[0] = depth;
+        it = keys.emplace(depth, shrincs::KeyGen(seed, shrincs::SHAPE_BALANCED, depth)->first).first;
+    }
+    return it->second;
+}
+
+static void ShrincsSignStateless(benchmark::Bench& bench)
+{
+    const auto& sk{BenchKey(8)};
+    std::array<unsigned char, 32> msg{};
+    bench.unit("sign").run([&] { msg[0]++; ankerl::nanobench::doNotOptimizeAway(shrincs::SignStateless(sk, msg, {})); });
+}
+
+static void ShrincsSignStatefulCachedDepth20(benchmark::Bench& bench)
+{
+    const shrincs::StatefulSigner signer{BenchKey(20)};
+    std::array<unsigned char, 32> msg{};
+    uint64_t ctr{0};
+    bench.unit("sign").run([&] { msg[0]++; ankerl::nanobench::doNotOptimizeAway(signer.Sign(ctr++ % (1 << 20), msg, {})); });
+}
+
+static void ShrincsKeyGenBalancedDepth16(benchmark::Bench& bench)
+{
+    std::array<unsigned char, 48> seed{};
+    bench.unit("keygen").run([&] { seed[0]++; ankerl::nanobench::doNotOptimizeAway(shrincs::KeyGen(seed, shrincs::SHAPE_BALANCED, 16)); });
+}
+
 BENCHMARK(ShrincsVerifyStateful548);
+BENCHMARK(ShrincsSignStateless);
+BENCHMARK(ShrincsSignStatefulCachedDepth20);
+BENCHMARK(ShrincsKeyGenBalancedDepth16);
 BENCHMARK(ShrincsVerifyStateful548GenericSHA256);
 BENCHMARK(ShrincsVerifyStatelessGenericSHA256);
 BENCHMARK(ShrincsVerifyStatefulDepth8);

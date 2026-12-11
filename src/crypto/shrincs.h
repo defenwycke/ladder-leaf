@@ -7,7 +7,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <array>
+#include <optional>
 #include <span>
+#include <vector>
 
 /** SHRINCS signature verification (bips#2407, head 7bfbd444), verify only.
  *
@@ -46,6 +49,41 @@ bool VerifyStateful(std::span<const unsigned char> pubkey, std::span<const unsig
 
 bool VerifyStateless(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg,
                      std::span<const unsigned char> ctx, std::span<const unsigned char> sig);
+
+// ------------------------------------------------------------------ signing (not consensus)
+//
+// Used by tests and benchmarks. Byte-identical to the BIP reference (`shrincs_keygen`, `shrincs_sign`)
+// on src/test/data/shrincs_sign_vectors.json. Not constant-time; not for production keys.
+
+inline constexpr size_t SECKEY_SIZE = 82; // sk_seed || sk_prf || pk_seed || sl_root || shape || depth || sf_root
+inline constexpr uint8_t SHAPE_UNBALANCED = 0;
+inline constexpr uint8_t SHAPE_BALANCED = 1;
+using SecKey = std::array<unsigned char, SECKEY_SIZE>;
+using PubKey = std::array<unsigned char, PUBKEY_SIZE>;
+
+/** Key generation from a 48-byte seed (sk_seed || sk_prf || pk_seed) and the stateful tree's shape
+ *  and depth (balanced: 2^depth stateful signatures, depth 1..64; unbalanced: depth+1, depth 1..255). */
+std::optional<std::pair<SecKey, PubKey>> KeyGen(std::span<const unsigned char> seed, uint8_t shape, uint8_t depth);
+
+/** Stateless signature (5,777 bytes). `opt_rand` empty = deterministic (uses pk_seed). */
+std::vector<unsigned char> SignStateless(const SecKey& sk, std::span<const unsigned char> msg,
+                                         std::span<const unsigned char> ctx, std::span<const unsigned char> opt_rand = {});
+
+/** Stateful signer. A balanced tree up to depth 22 is built once and kept (2^(depth+1) x 16 bytes),
+ *  so each signature costs one WOTS+C signature; deeper trees are recomputed per signature.
+ *  The caller owns the counter: never sign two different messages with the same `state_ctr`. */
+class StatefulSigner
+{
+    SecKey m_sk;
+    std::vector<std::vector<std::array<unsigned char, 16>>> m_levels; // balanced cache, [level][index]
+
+public:
+    explicit StatefulSigner(const SecKey& sk);
+    /** Signs with leaf `state_ctr`; falls back to a stateless signature once the stateful leaves
+     *  are used up, as the reference does. Empty on an invalid key or context over 255 bytes. */
+    std::vector<unsigned char> Sign(std::optional<uint64_t> state_ctr, std::span<const unsigned char> msg,
+                                    std::span<const unsigned char> ctx) const;
+};
 
 } // namespace shrincs
 

@@ -160,6 +160,7 @@ target_json_data_sources(test_bitcoin
   data/script_tests.json
   data/slhdsa_sha2_128s_sigver.json
   data/shrincs_vectors.json
+  data/shrincs_sign_vectors.json
   data/sighash.json
   data/siphash.json
   data/tx_invalid.json
