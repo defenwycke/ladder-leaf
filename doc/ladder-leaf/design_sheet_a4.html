@@ -50,7 +50,7 @@ li{margin-bottom:4px;text-align:justify}
 <p class="date">Draft, 11 December 2026</p>
 
 <div class="abstract"><b>Abstract</b>
-Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> lets an owner mark a leaf to stop working if the network later flags its signature scheme. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
+Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
 
 <figure>
 <svg viewBox="0 0 760 330" role="img" aria-label="Figure 1: a funding output holds a Merkle root of three leaves; a spend reveals one leaf, its witness items and the control block, while the other leaves stay hidden as hashes.">
@@ -163,7 +163,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </g>
 <g font-size="12"><text x="358" y="74">A</text><text x="358" y="134">B</text><text x="738" y="74" fill="#888" style="fill:#888">A</text><text x="738" y="134">B</text></g>
 </svg>
-<figcaption><b>Figure 3.</b> The void contact. Heavy lines conduct. A soft fork that flags secp256k1 opens every <code>void(secp256k1)</code> contact, so rung A stops working even for someone who can forge Schnorr signatures; rung B is untouched. Rungs without the contact, and coins that never moved, are not affected.</figcaption>
+<figcaption><b>Figure 3.</b> The void contact, here for secp256k1 (each scheme has its own). Heavy lines conduct. A soft fork that flags secp256k1 opens every <code>void(secp256k1)</code> contact, so rung A stops working even for someone who can forge Schnorr signatures; rung B is untouched. Rungs without the contact, and coins that never moved, are not affected.</figcaption>
 </figure>
 
 <figure>
@@ -188,6 +188,107 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <line x1="160" y1="120" x2="160" y2="178" stroke="#111"/>
 </svg>
 <figcaption><b>Figure 4.</b> Batching. Input 1 carries the key K, one signature and a bitmap of the inputs it covers; each other input under K carries the one-byte claim <code>01</code>. Bars: consolidating ten coins, measured. With the 5,777-byte stateless signature the saving is 86% (15,134 → 2,106 vB).</figcaption>
+</figure>
+
+<figure>
+<svg viewBox="0 0 770 520" role="img" aria-label="Figure 5: six example outputs as ladder diagrams: everyday wallet, cold storage, Core-design equivalent, shared custody, inheritance, payment channel HTLC.">
+<g transform="translate(10 0)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(a) Everyday wallet</text>
+<path d="M10 30V122M340 30V122" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H84M106 52H204M226 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 41V63M106 41V63" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<path d="M80 65L110 39" stroke="#111" stroke-width="1.4"/>
+<text x="95" y="78" font-size="11.5" text-anchor="middle" class="m">void secp256k1</text>
+<path d="M204 41V63M226 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
+<text x="215" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">Schnorr</text>
+<path d="M10 100H84M106 100H204M226 100H288M312 100H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 89Q283 100 288 111M312 89Q317 100 312 111" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 89V111M106 89V111" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
+<text x="95" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">Schnorr</text>
+<path d="M204 89V111M226 89V111" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<text x="0" y="150" font-size="11" class="m" fill="#555" style="fill:#555">or(and(void(secp256k1),pk(A)), and(pk(A),pk(Q)))</text>
+</g>
+<g transform="translate(395 0)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(b) Cold storage</text>
+<path d="M10 30V74M340 30V74" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H84M106 52H204M226 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 41V63M106 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
+<text x="95" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">Schnorr</text>
+<path d="M204 41V63M226 41V63" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<text x="0" y="102" font-size="11" class="m" fill="#555" style="fill:#555">and(pk(A),pk(Q))</text>
+</g>
+<g transform="translate(10 175)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(c) Core-design equivalent</text>
+<path d="M10 30V122M340 30V122" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H84M106 52H204M226 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 41V63M106 41V63" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<path d="M80 65L110 39" stroke="#111" stroke-width="1.4"/>
+<text x="95" y="78" font-size="11.5" text-anchor="middle" class="m">void p521</text>
+<path d="M204 41V63M226 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
+<text x="215" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">P-521</text>
+<path d="M10 100H84M106 100H204M226 100H288M312 100H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 89Q283 100 288 111M312 89Q317 100 312 111" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 89V111M106 89V111" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="95" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<path d="M204 89V111M226 89V111" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
+<text x="215" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">P-521</text>
+<text x="0" y="150" font-size="11" class="m" fill="#555" style="fill:#555">or(and(void(p521),pk(P)), and(pk(Q),pk(P)))</text>
+</g>
+<g transform="translate(395 175)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(d) Shared custody</text>
+<path d="M10 30V122M340 30V122" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H144M166 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M144 41V63M166 41V63" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<text x="155" y="78" font-size="11.5" text-anchor="middle" class="m">2 of 3 keys</text>
+<path d="M10 100H84M106 100H204M226 100H288M312 100H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 89Q283 100 288 111M312 89Q317 100 312 111" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 89V111M106 89V111" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<text x="95" y="126" font-size="11.5" text-anchor="middle" class="m">older 1 year</text>
+<path d="M204 89V111M226 89V111" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<text x="0" y="150" font-size="11" class="m" fill="#555" style="fill:#555">or(multi(2,A,B,C), and(older(52560),pk(R)))</text>
+</g>
+<g transform="translate(10 350)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(e) Inheritance</text>
+<path d="M10 30V122M340 30V122" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H144M166 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M144 41V63M166 41V63" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="155" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<path d="M10 100H84M106 100H204M226 100H288M312 100H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 89Q283 100 288 111M312 89Q317 100 312 111" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 89V111M106 89V111" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<text x="95" y="126" font-size="11.5" text-anchor="middle" class="m">after date</text>
+<path d="M204 89V111M226 89V111" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS heir</text>
+<text x="0" y="150" font-size="11" class="m" fill="#555" style="fill:#555">or(pk(Q), and(after(T),pk(H)))</text>
+</g>
+<g transform="translate(395 350)">
+<text x="0" y="14" font-size="13.5" font-weight="700">(f) Payment channel HTLC</text>
+<path d="M10 30V122M340 30V122" stroke="#111" stroke-width="2.4" fill="none"/>
+<path d="M10 52H84M106 52H204M226 52H288M312 52H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 41Q283 52 288 63M312 41Q317 52 312 63" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 41V63M106 41V63" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<text x="95" y="78" font-size="11.5" text-anchor="middle" class="m">sha256 preimage</text>
+<path d="M204 41V63M226 41V63" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<path d="M10 100H84M106 100H204M226 100H288M312 100H340" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M288 89Q283 100 288 111M312 89Q317 100 312 111" stroke="#111" stroke-width="1.4" fill="none"/>
+<path d="M84 89V111M106 89V111" stroke="#111" style="stroke:#111" stroke-width="1.8" fill="none"/>
+<text x="95" y="126" font-size="11.5" text-anchor="middle" class="m">older 144</text>
+<path d="M204 89V111M226 89V111" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
+<text x="215" y="126" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
+<text x="0" y="150" font-size="11" class="m" fill="#555" style="fill:#555">or(and(sha256(H),pk(B)), and(older(144),pk(A)))</text>
+</g>
+</svg>
+
+<figcaption><b>Figure 5.</b> Six outputs built from the same conditions. A struck-through contact is a void contact; a rung without one is never affected by a flag. (a) Spends with Schnorr day to day; the Schnorr + SHRINCS rung keeps working whichever scheme is flagged. (b) One hybrid rung, no void needed. (c) The two leaf kinds of the Core design [5], with the void contact in place of the tripwire. (d) Any two of three keys, which may mix schemes, or a recovery key after a year. (e) The owner, or an heir after a date. (f) The two paths of a Lightning HTLC. Each is written below its diagram in the policy language that the prototype compiles to an address.</figcaption>
 </figure>
 
 <h2><span class="no">1</span>Encoding</h2>
@@ -233,11 +334,23 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 </ol>
 
 <h2><span class="no">3</span>Void flags and later soft forks</h2>
-<p>Each scheme has a flag deployment, defined in the first fork and never active by default (Table 2). Activating a flag can only make spends invalid, so each flag is an ordinary soft fork; it affects only leaves whose owners included the contact. The reserved condition numbers work the same way: a later soft fork can give one a meaning, which only adds a requirement. The first fork contains no covenant.</p>
+<p>There is one contact and one flag per signature scheme: <code>void(secp256k1)</code>, <code>void(shrincs)</code> and <code>void(p521)</code>. The contact is opt-in and per leaf. An owner adds it to the leaves they want switched off if that scheme fails, and leaves it out elsewhere; a leaf with <code>pk(Schnorr)</code> and no contact spends with secp256k1 for as long as the owner likes. A flag affects only the contact for its own scheme.</p>
+<div class="scroll"><table>
+<caption><b>Table 3.</b> Which leaves a flag affects.</caption>
+<thead><tr><th>Leaf</th><th>secp256k1 flagged</th><th>SHRINCS flagged</th><th>P-521 flagged</th></tr></thead>
+<tbody>
+<tr><td class="mono">pk(Schnorr)</td><td>spends</td><td>spends</td><td>spends</td></tr>
+<tr><td class="mono">void(secp256k1), pk(Schnorr)</td><td><b>void</b></td><td>spends</td><td>spends</td></tr>
+<tr><td class="mono">void(shrincs), pk(SHRINCS)</td><td>spends</td><td><b>void</b></td><td>spends</td></tr>
+<tr><td class="mono">void(p521), pk(P-521)</td><td>spends</td><td>spends</td><td><b>void</b></td></tr>
+<tr><td class="mono">pk(Schnorr), pk(SHRINCS)</td><td>spends</td><td>spends</td><td>spends</td></tr>
+</tbody>
+</table></div>
+<p>Each flag is a deployment defined in the first fork and never active by default (Table 2). Activating a flag can only make spends invalid, so each flag is an ordinary soft fork; it affects only leaves whose owners included that contact. The reserved condition numbers work the same way: a later soft fork can give one a meaning, which only adds a requirement. The first fork contains no covenant.</p>
 
 <h2><span class="no">4</span>Measurements</h2>
 <figure>
-<svg viewBox="0 0 760 236" role="img" aria-label="Figure 5: spend sizes in virtual bytes. Taproot key path 154, Ladder Schnorr leaf 173, Ladder SHRINCS leaf 334, P-521 leaf 155, SHRINCS plus P-521 leaf 321.">
+<svg viewBox="0 0 760 236" role="img" aria-label="Figure 6: spend sizes in virtual bytes. Taproot key path 154, Ladder Schnorr leaf 173, Ladder SHRINCS leaf 334, P-521 leaf 155, SHRINCS plus P-521 leaf 321.">
 <g font-size="13">
 <g class="bar"><title>Taproot key path, 1 in, 2 out: 154 vB</title><text x="300" y="30" text-anchor="end" fill="#555" style="fill:#555">Taproot key path (today), 1 in 2 out</text><rect class="v" x="312" y="18" width="184.8" height="16" fill="#bdbdbd"/><text x="503" y="31">154</text></g>
 <g class="bar"><title>Ladder, Schnorr leaf with void, 1 in, 2 out: 173 vB</title><text x="300" y="66" text-anchor="end">Schnorr leaf + void, 1 in 2 out</text><rect class="v" x="312" y="54" width="207.6" height="16" fill="#333"/><text x="526" y="67">173</text></g>
@@ -250,7 +363,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <text x="312" y="206" text-anchor="middle">0</text><text x="432" y="206" text-anchor="middle">100</text><text x="552" y="206" text-anchor="middle">200</text><text x="672" y="206" text-anchor="middle">300</text>
 <text x="522" y="226" text-anchor="middle">virtual bytes, measured on regtest, mined</text></g>
 </svg>
-<figcaption><b>Figure 5.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
+<figcaption><b>Figure 6.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
 </figure>
 
 <h2><span class="no">5</span>Open problems</h2>
