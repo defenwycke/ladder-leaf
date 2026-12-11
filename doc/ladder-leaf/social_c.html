@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ladder Leaf: P2MR output</title>
+<style>html,body{margin:0;background:#fff}body{width:1200px;height:675px;overflow:hidden}svg{display:block}
+text{font-family:"Inter","Helvetica Neue",Arial,sans-serif;fill:#111}</style></head>
+<body>
+<svg width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="A P2MR output: a Merkle root over leaves you choose. Example leaves: SHRINCS alone; SHRINCS and P-521; SHRINCS, P-521 and secp256k1; secp256k1 alone. Any leaf can take the optional void switch add-on. Signature types: secp256k1 Schnorr, P-521 Schnorr, SHRINCS.">
+<rect width="1200" height="675" fill="#fff"/>
+<text x="60" y="72" font-size="42" font-weight="800">One P2MR output. Pick your leaves.</text>
+<text x="60" y="110" font-size="22" fill="#555" style="fill:#555">Each leaf is a way to spend. Only the leaf you use is ever revealed.</text>
+
+<!-- tree -->
+<rect x="410" y="140" width="220" height="44" rx="8" fill="#111"/>
+<text x="520" y="169" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" style="fill:#fff">Merkle root</text>
+<path d="M520 184V206M140 206H900M140 206V232M393 206V232M647 206V232M900 206V232" stroke="#111" stroke-width="3" fill="none"/>
+
+<!-- leaves: x centers 140, 393, 647, 900; width 220 -->
+<g font-size="17" font-weight="700" text-anchor="middle">
+<!-- leaf 1 -->
+<rect x="30" y="232" width="220" height="200" rx="12" fill="#fff" stroke="#111" stroke-width="2.5"/>
+<text x="140" y="262" font-size="19">Single</text>
+<rect x="55" y="282" width="170" height="40" rx="20" fill="#1f56b8"/><text x="140" y="308" fill="#fff" style="fill:#fff">SHRINCS</text>
+<!-- leaf 2 -->
+<rect x="283" y="232" width="220" height="200" rx="12" fill="#fff" stroke="#111" stroke-width="2.5"/>
+<text x="393" y="262" font-size="19">Double</text>
+<rect x="308" y="282" width="170" height="40" rx="20" fill="#1f56b8"/><text x="393" y="308" fill="#fff" style="fill:#fff">SHRINCS</text>
+<rect x="308" y="332" width="170" height="40" rx="20" fill="#b4441a"/><text x="393" y="358" fill="#fff" style="fill:#fff">P-521</text>
+<!-- leaf 3 -->
+<rect x="537" y="232" width="220" height="200" rx="12" fill="#fff" stroke="#111" stroke-width="2.5"/>
+<text x="647" y="262" font-size="19">Triple</text>
+<rect x="562" y="282" width="170" height="40" rx="20" fill="#1f56b8"/><text x="647" y="308" fill="#fff" style="fill:#fff">SHRINCS</text>
+<rect x="562" y="332" width="170" height="40" rx="20" fill="#b4441a"/><text x="647" y="358" fill="#fff" style="fill:#fff">P-521</text>
+<rect x="562" y="382" width="170" height="40" rx="20" fill="#b4441a"/><text x="647" y="408" fill="#fff" style="fill:#fff">secp256k1</text>
+<!-- leaf 4 -->
+<rect x="790" y="232" width="220" height="200" rx="12" fill="#fff" stroke="#111" stroke-width="2.5"/>
+<text x="900" y="262" font-size="19">Everyday</text>
+<rect x="815" y="282" width="170" height="40" rx="20" fill="#b4441a"/><text x="900" y="308" fill="#fff" style="fill:#fff">secp256k1</text>
+<rect x="815" y="340" width="170" height="40" rx="20" fill="#fff" stroke="#111" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="900" y="366">+ void switch</text>
+<text x="900" y="404" font-size="15" font-weight="400" fill="#555" style="fill:#555">optional add-on</text>
+</g>
+<text x="1030" y="300" font-size="17" fill="#555" style="fill:#555">… any mix,</text>
+<text x="1030" y="322" font-size="17" fill="#555" style="fill:#555">as many</text>
+<text x="1030" y="344" font-size="17" fill="#555" style="fill:#555">leaves as</text>
+<text x="1030" y="366" font-size="17" fill="#555" style="fill:#555">you need</text>
+
+<!-- add-on explainer -->
+<rect x="30" y="452" width="1140" height="46" rx="8" fill="#f3f3f3"/>
+<text x="50" y="482" font-size="19"><tspan font-weight="700">Void switch:</tspan> add it to any leaf. If that key type is ever flagged, the leaf turns off. Without it, nothing changes.</text>
+
+<!-- signature types -->
+<text x="60" y="540" font-size="19" font-weight="700">Signature types</text>
+<g font-size="18">
+<rect x="60" y="556" width="22" height="22" rx="11" fill="#b4441a"/><text x="92" y="574"><tspan font-weight="700">secp256k1</tspan> Schnorr, 64 B</text>
+<rect x="390" y="556" width="22" height="22" rx="11" fill="#b4441a"/><text x="422" y="574"><tspan font-weight="700">P-521</tspan> Schnorr, 132 B</text>
+<rect x="740" y="556" width="22" height="22" rx="11" fill="#1f56b8"/><text x="772" y="574"><tspan font-weight="700">SHRINCS</tspan> quantum-safe, from 548 B</text>
+</g>
+<line x1="60" y1="608" x2="1140" y2="608" stroke="#111" stroke-width="1"/>
+<text x="60" y="644" font-size="18" fill="#444" style="fill:#444">Signatures in one leaf must all be valid. <tspan font-weight="700" fill="#111" style="fill:#111">Ladder Leaf</tspan> · a P2MR (BIP 360) leaf</text>
+<text x="1140" y="644" text-anchor="end" font-size="18" font-weight="700">Defenwycke</text>
+</svg>
+</body></html>
