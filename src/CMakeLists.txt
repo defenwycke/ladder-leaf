@@ -78,6 +78,7 @@ add_library(bitcoin_consensus STATIC EXCLUDE_FROM_ALL
   pubkey.cpp
   script/interpreter.cpp
   script/pqsig.cpp
+  script/ladder_leaf.cpp
   script/script.cpp
   script/script_error.cpp
   uint256.cpp

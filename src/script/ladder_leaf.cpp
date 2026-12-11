@@ -1,0 +1,246 @@
+// Copyright (c) 2026 The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://opensource.org/license/mit/.
+
+#include <script/ladder_leaf.h>
+
+#include <crypto/sha256.h>
+#include <crypto/shrincs.h>
+#include <primitives/transaction.h>
+#include <script/script.h>
+
+#include <algorithm>
+#include <array>
+
+namespace ladder {
+namespace {
+
+bool Fail(ScriptError* serror, ScriptError_t err)
+{
+    if (serror) *serror = err;
+    return false;
+}
+
+//! CompactSize, minimally encoded, at most 0xffff (payloads are small).
+std::optional<size_t> ReadLength(std::span<const unsigned char>& in)
+{
+    if (in.empty()) return std::nullopt;
+    const uint8_t b{in[0]};
+    if (b < 0xfd) {
+        in = in.subspan(1);
+        return b;
+    }
+    if (b != 0xfd || in.size() < 3) return std::nullopt;
+    const size_t v{size_t{in[1]} | (size_t{in[2]} << 8)};
+    if (v < 0xfd) return std::nullopt; // not minimal
+    in = in.subspan(3);
+    return v;
+}
+
+uint32_t ReadLE32(std::span<const unsigned char> b)
+{
+    return uint32_t{b[0]} | (uint32_t{b[1]} << 8) | (uint32_t{b[2]} << 16) | (uint32_t{b[3]} << 24);
+}
+
+//! Whether a condition's payload has its frozen layout.
+bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
+{
+    switch (type) {
+    case SIG: {
+        if (p.empty()) return false;
+        const auto s{GetScheme(p[0])};
+        return s && p.size() == 1 + s->key_size;
+    }
+    case BATCH: {
+        if (p.size() != 33) return false;
+        const auto s{GetScheme(p[0])};
+        // Batching is defined for post-quantum schemes only.
+        return s && p[0] != SECP256K1;
+    }
+    case OLDER:
+    case AFTER:
+        return p.size() == 4;
+    case SHA256:
+    case TEMPLATE:
+        return p.size() == 32;
+    case SCHEME_LIVE:
+        return p.size() == 1 && GetScheme(p[0]).has_value();
+    default:
+        return false;
+    }
+}
+
+//! Whether a condition is a reserved one that is not active under these flags.
+bool Inactive(const Condition& c, script_verify_flags flags)
+{
+    switch (c.type) {
+    case TEMPLATE:
+        return !(flags & SCRIPT_VERIFY_LADDER_TEMPLATE);
+    case SIG:
+    case BATCH:
+    case SCHEME_LIVE:
+        return GetScheme(c.payload[0])->reserved;
+    default:
+        return false;
+    }
+}
+
+//! Size bound on a witness item, checked for every condition, active or not.
+bool WitnessItemSizeOK(const Condition& c, size_t size)
+{
+    switch (c.type) {
+    case SIG:
+        return size >= 1 && size <= GetScheme(c.payload[0])->max_sig_size;
+    case BATCH: {
+        const auto s{GetScheme(c.payload[0])};
+        // A claim (1 byte), or K || signature || bitmap (at most 3,072 bytes, as for OP_CBV).
+        return size == 1 || size <= s->key_size + s->max_sig_size + 3072;
+    }
+    case SHA256:
+        return size == 32;
+    case OLDER:
+    case AFTER:
+    case SCHEME_LIVE:
+    case TEMPLATE:
+        return size == 0;
+    default:
+        return false;
+    }
+}
+
+bool SchemeRetired(uint8_t scheme, script_verify_flags flags)
+{
+    return scheme == SECP256K1 && (flags & SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1);
+}
+
+bool Charge(ScriptExecutionData& execdata, int64_t weight, ScriptError* serror)
+{
+    execdata.m_validation_weight_left -= weight;
+    if (execdata.m_validation_weight_left < 0) return Fail(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
+    return true;
+}
+
+} // namespace
+
+std::optional<SchemeInfo> GetScheme(uint8_t scheme)
+{
+    switch (scheme) {
+    case SECP256K1: return SchemeInfo{32, 65, false};
+    case SHRINCS: return SchemeInfo{shrincs::PUBKEY_SIZE, shrincs::STATELESS_SIZE + 1, false};
+    case SLH_DSA_128S: return SchemeInfo{32, 7856 + 1, true};
+    case ML_DSA_44: return SchemeInfo{1312, 2420 + 1, true};
+    case FALCON_512: return SchemeInfo{897, 752 + 1, true};
+    case P521: return SchemeInfo{67, 132 + 1, true};
+    default: return std::nullopt;
+    }
+}
+
+std::optional<std::vector<Condition>> ParseLeaf(std::span<const unsigned char> leaf)
+{
+    if (leaf.empty()) return std::nullopt;
+    const size_t n{leaf[0]};
+    if (n == 0 || n > MAX_CONDITIONS) return std::nullopt;
+    leaf = leaf.subspan(1);
+    std::vector<Condition> out;
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (leaf.empty()) return std::nullopt;
+        const uint8_t type_byte{leaf[0]};
+        leaf = leaf.subspan(1);
+        const auto len{ReadLength(leaf)};
+        if (!len || *len > leaf.size()) return std::nullopt;
+        Condition c{uint8_t(type_byte & ~INVERTED), (type_byte & INVERTED) != 0, leaf.first(*len)};
+        leaf = leaf.subspan(*len);
+        if (!PayloadOK(c.type, c.payload)) return std::nullopt;
+        if (c.inverted && c.type != SCHEME_LIVE) return std::nullopt;
+        out.push_back(c);
+    }
+    if (!leaf.empty()) return std::nullopt;
+    return out;
+}
+
+bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<const unsigned char> leaf,
+                 script_verify_flags flags, const BaseSignatureChecker& checker, ScriptExecutionData& execdata,
+                 int64_t witness_size, ScriptError* serror)
+{
+    const auto conditions{ParseLeaf(leaf)};
+    if (!conditions) return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED);
+    if (stack.size() != conditions->size()) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_COUNT);
+    for (size_t i = 0; i < stack.size(); ++i) {
+        if (!WitnessItemSizeOK((*conditions)[i], stack[i].size())) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_ITEM);
+    }
+
+    // A reserved condition or scheme that is not active yet makes the whole rung hold, whatever
+    // the other conditions and any inversion say. Activation can then only add requirements, so
+    // it is a soft fork. Policy refuses to relay such spends until then.
+    if (std::any_of(conditions->begin(), conditions->end(), [&](const Condition& c) { return Inactive(c, flags); })) {
+        if (flags & SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED) return Fail(serror, SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
+        if (serror) *serror = SCRIPT_ERR_OK;
+        return true;
+    }
+
+    execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
+    execdata.m_codeseparator_pos_init = true;
+    execdata.m_validation_weight_left = witness_size + VALIDATION_WEIGHT_OFFSET;
+    execdata.m_validation_weight_left_init = true;
+    execdata.m_cbv_context = CBV_CONTEXT_P2MR_LADDER;
+
+    for (size_t i = 0; i < conditions->size(); ++i) {
+        const Condition& c{(*conditions)[i]};
+        const std::span<const unsigned char> item{stack[i]};
+        switch (c.type) {
+        case SIG: {
+            const auto key{c.payload.subspan(1)};
+            if (c.payload[0] == SECP256K1) {
+                if (!Charge(execdata, WEIGHT_SCHNORR, serror)) return false;
+                if (!checker.CheckSchnorrSignature(item, key, SigVersion::TAPSCRIPT, execdata, serror)) return false;
+            } else { // SHRINCS
+                if (!Charge(execdata, WEIGHT_SHRINCS, serror)) return false;
+                if (!checker.CheckLadderPQSignature(item, key, execdata, serror)) return false;
+            }
+            break;
+        }
+        case BATCH: {
+            // OP_CBV's rule, bound to the Ladder context. A full signature is charged like SIG.
+            if (item.size() > 1 && !Charge(execdata, WEIGHT_SHRINCS, serror)) return false;
+            std::array<unsigned char, CBV_BATCH_KEY_SIZE> batch_key;
+            batch_key[0] = CBV_BATCH_KEY_TYPE_SHRINCS; // only active batch scheme
+            std::copy(c.payload.begin() + 1, c.payload.end(), batch_key.begin() + 1);
+            if (!checker.CheckCBVBatch(item, batch_key, execdata, serror)) return false;
+            break;
+        }
+        case OLDER: {
+            const uint32_t n{ReadLE32(c.payload)};
+            // A typed timelock has no "disabled" form.
+            if (n & CTxIn::SEQUENCE_LOCKTIME_DISABLE_FLAG) return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED);
+            if (!checker.CheckSequence(CScriptNum{int64_t{n}})) return Fail(serror, SCRIPT_ERR_UNSATISFIED_LOCKTIME);
+            break;
+        }
+        case AFTER: {
+            if (!checker.CheckLockTime(CScriptNum{int64_t{ReadLE32(c.payload)}})) return Fail(serror, SCRIPT_ERR_UNSATISFIED_LOCKTIME);
+            break;
+        }
+        case SHA256: {
+            unsigned char h[CSHA256::OUTPUT_SIZE];
+            CSHA256().Write(item.data(), item.size()).Finalize(h);
+            if (!std::equal(c.payload.begin(), c.payload.end(), h)) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
+            break;
+        }
+        case SCHEME_LIVE: {
+            const bool live{!SchemeRetired(c.payload[0], flags)};
+            if (live == c.inverted) return Fail(serror, SCRIPT_ERR_LADDER_SCHEME_RETIRED);
+            break;
+        }
+        case TEMPLATE: {
+            if (!checker.CheckTemplateHash(c.payload)) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
+            break;
+        }
+        default:
+            return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED); // unreachable: ParseLeaf rejects
+        }
+    }
+    if (serror) *serror = SCRIPT_ERR_OK;
+    return true;
+}
+
+} // namespace ladder

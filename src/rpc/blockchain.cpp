@@ -1538,6 +1538,8 @@ UniValue DeploymentInfo(const CBlockIndex* blockindex, const ChainstateManager& 
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_CSV);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SEGWIT);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
+    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1);
+    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_LADDER_TEMPLATE);
     return softforks;
 }
 } // anon namespace

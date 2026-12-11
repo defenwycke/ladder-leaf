@@ -162,6 +162,15 @@ enum class script_verify_flag_name : uint8_t {
     // OP_CBV: the batch public key type for OP_CHECKSIG_PQ (one signature for several inputs).
     SCRIPT_VERIFY_CBV,
 
+    // Ladder Leaf: P2MR leaf version 0xc6 holds a rung of typed conditions. Regtest only, like P2MR.
+    SCRIPT_VERIFY_LADDER_LEAF,
+    // Ladder Leaf: secp256k1 is retired (versionbits deployment ladder_retire_secp256k1).
+    SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1,
+    // Ladder Leaf: the reserved TEMPLATE condition is active (versionbits deployment ladder_template).
+    SCRIPT_VERIFY_LADDER_TEMPLATE,
+    // Ladder Leaf policy: refuse spends of rungs that use a reserved condition or scheme not yet active.
+    SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED,
+
     // Constants to point to the highest flag in use. Add new flags above this line.
     //
     SCRIPT_VERIFY_END_MARKER
@@ -379,6 +388,19 @@ public:
         return false;
     }
 
+    //! Ladder Leaf: a SHRINCS signature (optional trailing hashtype byte) of the BIP342 message.
+    virtual bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
+    {
+        return false;
+    }
+
+    //! Ladder Leaf TEMPLATE: whether the spending transaction's BIP119 default template hash for
+    //! this input equals `hash`.
+    virtual bool CheckTemplateHash(std::span<const unsigned char> hash) const
+    {
+        return false;
+    }
+
     //! OP_CBV: OP_CHECKSIG_PQ with a batch key (records a claim or a whole-transaction signature).
     virtual bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
     {
@@ -426,6 +448,7 @@ uint256 CBVKeyId(std::span<const unsigned char> pubkey);
 uint256 CBVContextKeyId(uint8_t context, const uint256& key_id);
 inline constexpr uint8_t CBV_CONTEXT_P2MR_TAPSCRIPT = 1;
 inline constexpr uint8_t CBV_CONTEXT_TAPROOT_TAPSCRIPT = 2; // prototype stand-in for P2TRv2
+inline constexpr uint8_t CBV_CONTEXT_P2MR_LADDER = 3;      // Ladder Leaf BATCH conditions
 
 template<typename T>
 bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
@@ -452,6 +475,8 @@ public:
     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    bool CheckTemplateHash(std::span<const unsigned char> hash) const override;
     bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     CBVRecord* GetCBVRecord() const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
@@ -482,6 +507,16 @@ public:
     bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
     {
         return m_checker.CheckPQSignature(sig, pubkey, execdata, serror);
+    }
+
+    bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    {
+        return m_checker.CheckLadderPQSignature(sig, pubkey, execdata, serror);
+    }
+
+    bool CheckTemplateHash(std::span<const unsigned char> hash) const override
+    {
+        return m_checker.CheckTemplateHash(hash);
     }
 
     bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override

@@ -38,6 +38,7 @@ add_executable(bench_bitcoin
   merkle_root.cpp
   obfuscation.cpp
   op_cbv.cpp
+  shrincs.cpp
   parse_hex.cpp
   peer_eviction.cpp
   poly1305.cpp

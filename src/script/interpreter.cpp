@@ -11,6 +11,7 @@
 #include <prevector.h>
 #include <pubkey.h>
 #include <crypto/shrincs.h>
+#include <script/ladder_leaf.h>
 #include <script/pqsig.h>
 #include <script/script.h>
 #include <serialize.h>
@@ -1917,6 +1918,52 @@ bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const uns
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    // Ladder Leaf SIG(SHRINCS): signature, optionally followed by a hashtype byte (as in BIP341).
+    // The SHRINCS indicator byte fixes the signature's own length, so the parse is unambiguous.
+    if (sig.empty()) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    const size_t core_size{shrincs::SignatureSize(sig[0])};
+    uint8_t hashtype{SIGHASH_DEFAULT};
+    if (sig.size() == core_size + 1) {
+        hashtype = sig.back();
+        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        sig = sig.first(core_size);
+    } else if (sig.size() != core_size) {
+        return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    }
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    uint256 sighash;
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
+        return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+    }
+    if (!VerifyPQSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    return true;
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckTemplateHash(std::span<const unsigned char> hash) const
+{
+    // BIP119 DefaultCheckTemplateVerifyHash: single SHA256 over version, locktime, the scriptSigs
+    // hash (only if any scriptSig is non-empty), input count, sequences hash, output count,
+    // outputs hash, and this input's index.
+    HashWriter scriptsigs, sequences, outputs;
+    bool any_scriptsig{false};
+    for (const auto& in : txTo->vin) {
+        scriptsigs << in.scriptSig;
+        any_scriptsig |= !in.scriptSig.empty();
+        sequences << in.nSequence;
+    }
+    for (const auto& out : txTo->vout) outputs << out;
+    HashWriter ss;
+    ss << txTo->version << txTo->nLockTime;
+    if (any_scriptsig) ss << scriptsigs.GetSHA256();
+    ss << uint32_t(txTo->vin.size()) << sequences.GetSHA256() << uint32_t(txTo->vout.size()) << outputs.GetSHA256() << uint32_t(nIn);
+    const uint256 computed{ss.GetSHA256()};
+    return hash.size() == computed.size() && std::equal(hash.begin(), hash.end(), computed.begin());
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror) const
 {
     // OP_CBV. The batch key is 0xB0 || SHA256(K). The signature is either
@@ -2280,6 +2327,10 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
         execdata.m_tapleaf_hash_init = true;
         // Depth-zero trees are anyone-can-spend: script execution is skipped.
         if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
+        if ((control[0] & TAPROOT_LEAF_MASK) == ladder::LEAF_VERSION && (flags & SCRIPT_VERIFY_LADDER_LEAF)) {
+            // Ladder Leaf (PROTOTYPE): a rung of typed conditions, one witness item per condition.
+            return ladder::ExecuteLeaf(stack, script, flags, checker, execdata, ::GetSerializeSize(witness.stack), serror);
+        }
         if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
             // Tapscript (leaf version 0xc0), executed under BIP342 rules
             execdata.m_pq_leaf = true;
@@ -2497,6 +2548,10 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(PQSIG),
         FLAG_NAME(PQSIG_TAPROOT),
         FLAG_NAME(CBV),
+        FLAG_NAME(LADDER_LEAF),
+        FLAG_NAME(LADDER_RETIRE_SECP256K1),
+        FLAG_NAME(LADDER_TEMPLATE),
+        FLAG_NAME(DISCOURAGE_LADDER_RESERVED),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),

@@ -1,0 +1,211 @@
+// Copyright (c) 2026-present The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+// Ladder Leaf (PROTOTYPE): parsing, each condition, the SCHEME_LIVE contact under the retirement
+// flag, reserved conditions before and after activation. SHRINCS and batch spends are covered by
+// the functional test (feature_ladder_leaf.py), which signs with the BIP SHRINCS reference.
+
+#include <crypto/sha256.h>
+#include <hash.h>
+#include <key.h>
+#include <primitives/transaction.h>
+#include <pubkey.h>
+#include <script/interpreter.h>
+#include <script/ladder_leaf.h>
+#include <script/script.h>
+#include <script/script_error.h>
+#include <test/util/setup_common.h>
+#include <uint256.h>
+
+#include <boost/test/unit_test.hpp>
+
+#include <vector>
+
+BOOST_FIXTURE_TEST_SUITE(ladder_leaf_tests, BasicTestingSetup)
+
+namespace {
+
+using valtype = std::vector<unsigned char>;
+constexpr CAmount AMOUNT{100'000};
+constexpr script_verify_flags BASE{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT |
+                                   SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY |
+                                   SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_LADDER_LEAF};
+
+valtype Cond(uint8_t type, const valtype& payload)
+{
+    valtype c{type, uint8_t(payload.size())};
+    c.insert(c.end(), payload.begin(), payload.end());
+    return c;
+}
+
+valtype Leaf(const std::vector<valtype>& conds)
+{
+    valtype leaf{uint8_t(conds.size())};
+    for (const auto& c : conds) leaf.insert(leaf.end(), c.begin(), c.end());
+    return leaf;
+}
+
+valtype WithScheme(uint8_t scheme, const valtype& rest)
+{
+    valtype p{scheme};
+    p.insert(p.end(), rest.begin(), rest.end());
+    return p;
+}
+
+valtype LE32(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; }
+
+struct Spend {
+    CMutableTransaction tx;
+    std::vector<CTxOut> spent;
+    valtype leaf, control;
+    uint256 leaf_hash;
+
+    explicit Spend(const valtype& leaf_in, uint32_t sequence = CTxIn::SEQUENCE_FINAL, uint32_t locktime = 0) : leaf{leaf_in}
+    {
+        leaf_hash = ComputeTapleafHash(ladder::LEAF_VERSION, leaf);
+        const uint256 other{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, CScript() << OP_FALSE)};
+        tx.version = 2;
+        tx.nLockTime = locktime;
+        tx.vin.emplace_back(COutPoint{Txid::FromUint256(uint256::ONE), 0});
+        tx.vin[0].nSequence = sequence;
+        tx.vout.emplace_back(AMOUNT - 1000, CScript() << OP_TRUE);
+        control = {uint8_t(ladder::LEAF_VERSION | 1)};
+        control.insert(control.end(), other.begin(), other.end());
+        spent = {CTxOut{AMOUNT, CScript() << OP_2 << ToByteVector(ComputeTapbranchHash(leaf_hash, other))}};
+    }
+
+    //! BIP341/342 signature message for this leaf (SIGHASH_DEFAULT).
+    uint256 Sighash() const
+    {
+        PrecomputedTransactionData txdata;
+        txdata.Init(tx, std::vector<CTxOut>{spent});
+        ScriptExecutionData ed;
+        ed.m_annex_init = true;
+        ed.m_annex_present = false;
+        ed.m_tapleaf_hash_init = true;
+        ed.m_tapleaf_hash = leaf_hash;
+        ed.m_codeseparator_pos_init = true;
+        ed.m_codeseparator_pos = 0xFFFFFFFF;
+        uint256 h;
+        BOOST_REQUIRE(SignatureHashSchnorr(h, ed, tx, 0, SIGHASH_DEFAULT, SigVersion::TAPSCRIPT, txdata, MissingDataBehavior::ASSERT_FAIL));
+        return h;
+    }
+
+    ScriptError Run(std::vector<valtype> items, script_verify_flags flags = BASE)
+    {
+        items.push_back(leaf);
+        items.push_back(control);
+        tx.vin[0].scriptWitness.stack = items;
+        PrecomputedTransactionData txdata;
+        txdata.Init(tx, std::vector<CTxOut>{spent});
+        ScriptError err{SCRIPT_ERR_UNKNOWN_ERROR};
+        MutableTransactionSignatureChecker checker(&tx, 0, AMOUNT, txdata, MissingDataBehavior::ASSERT_FAIL);
+        return VerifyScript(tx.vin[0].scriptSig, spent[0].scriptPubKey, &tx.vin[0].scriptWitness, flags, checker, &err) ? SCRIPT_ERR_OK : err;
+    }
+};
+
+#define CHECK_ERR(expr, want) BOOST_CHECK_EQUAL(ScriptErrorString(expr), ScriptErrorString(want))
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(parse_is_fail_closed)
+{
+    const valtype h(32, 7);
+    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::SHA256, h)})));
+    BOOST_CHECK(!ladder::ParseLeaf(valtype{}));
+    BOOST_CHECK(!ladder::ParseLeaf(valtype{0}));                                                   // no conditions
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf(std::vector<valtype>(17, Cond(ladder::SHA256, h)))));       // too many
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SHA256, valtype(31, 7))})));                 // wrong layout
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(0x7f, h)})));                                        // unknown type
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SHA256 | ladder::INVERTED, h)})));           // inversion
+    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_LIVE | ladder::INVERTED, {ladder::SECP256K1})})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_LIVE, {0x7f})})));                    // unknown scheme
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SIG, WithScheme(ladder::SHRINCS, valtype(32)))}))); // key size
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::SECP256K1, valtype(32)))}))); // no secp batch
+    auto trailing{Leaf({Cond(ladder::SHA256, h)})};
+    trailing.push_back(0);
+    BOOST_CHECK(!ladder::ParseLeaf(trailing));
+}
+
+BOOST_AUTO_TEST_CASE(schnorr_sig_hash_and_timelocks)
+{
+    CKey key;
+    key.MakeNewKey(true);
+    const XOnlyPubKey xpk{key.GetPubKey()};
+    const valtype pk(xpk.begin(), xpk.end());
+    const valtype preimage(32, 0x42);
+    valtype h(32);
+    CSHA256().Write(preimage.data(), preimage.size()).Finalize(h.data());
+
+    Spend s{Leaf({Cond(ladder::SHA256, h), Cond(ladder::SIG, WithScheme(ladder::SECP256K1, pk)), Cond(ladder::OLDER, LE32(5)), Cond(ladder::AFTER, LE32(100))}),
+            /*sequence=*/5, /*locktime=*/100};
+    valtype sig(64);
+    BOOST_REQUIRE(key.SignSchnorr(s.Sighash(), sig, nullptr, uint256::ONE));
+    CHECK_ERR(s.Run({preimage, sig, {}, {}}), SCRIPT_ERR_OK);
+    CHECK_ERR(s.Run({valtype(32, 0x43), sig, {}, {}}), SCRIPT_ERR_LADDER_UNSATISFIED);
+    CHECK_ERR(s.Run({preimage, sig, {}}), SCRIPT_ERR_LADDER_WITNESS_COUNT);
+    CHECK_ERR(s.Run({preimage, sig, {}, {1}}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
+    auto bad{sig};
+    bad[0] ^= 1;
+    CHECK_ERR(s.Run({preimage, bad, {}, {}}), SCRIPT_ERR_SCHNORR_SIG);
+
+    Spend early{s.leaf, /*sequence=*/4, /*locktime=*/100};
+    CHECK_ERR(early.Run({preimage, sig, {}, {}}), SCRIPT_ERR_UNSATISFIED_LOCKTIME);
+}
+
+BOOST_AUTO_TEST_CASE(scheme_live_contact)
+{
+    const valtype live{Leaf({Cond(ladder::SCHEME_LIVE, {ladder::SECP256K1})})};
+    const valtype after_break{Leaf({Cond(ladder::SCHEME_LIVE | ladder::INVERTED, {ladder::SECP256K1})})};
+    const auto retired{BASE | SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1};
+    // Normally closed: holds until secp256k1 is retired.
+    CHECK_ERR(Spend{live}.Run({{}}), SCRIPT_ERR_OK);
+    CHECK_ERR(Spend{live}.Run({{}}, retired), SCRIPT_ERR_LADDER_SCHEME_RETIRED);
+    // Inverted: holds only after.
+    CHECK_ERR(Spend{after_break}.Run({{}}), SCRIPT_ERR_LADDER_SCHEME_RETIRED);
+    CHECK_ERR(Spend{after_break}.Run({{}}, retired), SCRIPT_ERR_OK);
+    // A scheme with no retirement flag stays live.
+    CHECK_ERR(Spend{Leaf({Cond(ladder::SCHEME_LIVE, {ladder::SHRINCS})})}.Run({{}}, retired), SCRIPT_ERR_OK);
+}
+
+BOOST_AUTO_TEST_CASE(reserved_conditions_are_soft_fork_slots)
+{
+    const valtype tmpl(32, 9);
+    // A rung with an inactive reserved condition holds, whatever else it says (here a SHA256 that
+    // would fail), but policy refuses it. Its layout and witness sizes are still checked.
+    Spend s{Leaf({Cond(ladder::TEMPLATE, tmpl), Cond(ladder::SHA256, valtype(32, 1))})};
+    CHECK_ERR(s.Run({{}, valtype(32, 0)}), SCRIPT_ERR_OK);
+    CHECK_ERR(s.Run({{}, valtype(32, 0)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
+    CHECK_ERR(s.Run({{1}, valtype(32, 0)}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
+    // Once active, the condition is enforced: the wrong template now fails.
+    CHECK_ERR(s.Run({{}, valtype(32, 0)}, BASE | SCRIPT_VERIFY_LADDER_TEMPLATE), SCRIPT_ERR_LADDER_UNSATISFIED);
+
+    // The right template passes once active: compute it the BIP119 way for this transaction.
+    Spend t{Leaf({Cond(ladder::TEMPLATE, tmpl)})};
+    HashWriter seqs, outs;
+    for (const auto& in : t.tx.vin) seqs << in.nSequence;
+    for (const auto& out : t.tx.vout) outs << out;
+    HashWriter ss;
+    ss << t.tx.version << t.tx.nLockTime << uint32_t(t.tx.vin.size()) << seqs.GetSHA256() << uint32_t(t.tx.vout.size()) << outs.GetSHA256() << uint32_t{0};
+    const uint256 th{ss.GetSHA256()};
+    Spend good{Leaf({Cond(ladder::TEMPLATE, valtype(th.begin(), th.end()))})};
+    CHECK_ERR(good.Run({{}}, BASE | SCRIPT_VERIFY_LADDER_TEMPLATE), SCRIPT_ERR_OK);
+
+    // A reserved signature scheme is inactive too: the rung holds and policy refuses it.
+    Spend r{Leaf({Cond(ladder::SIG, WithScheme(ladder::SLH_DSA_128S, valtype(32, 3)))})};
+    CHECK_ERR(r.Run({valtype(100, 1)}), SCRIPT_ERR_OK);
+    CHECK_ERR(r.Run({valtype(100, 1)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
+    CHECK_ERR(r.Run({valtype(7858, 1)}), SCRIPT_ERR_LADDER_WITNESS_ITEM); // above its frozen maximum
+}
+
+BOOST_AUTO_TEST_CASE(old_nodes_treat_the_leaf_as_unknown)
+{
+    // Without SCRIPT_VERIFY_LADDER_LEAF the leaf version is unknown: anything passes. That is
+    // what makes the leaf itself a soft fork.
+    Spend s{Leaf({Cond(ladder::SHA256, valtype(32, 1))})};
+    CHECK_ERR(s.Run({valtype(32, 0)}, BASE & ~SCRIPT_VERIFY_LADDER_LEAF), SCRIPT_ERR_OK);
+    CHECK_ERR(s.Run({valtype(32, 0)}), SCRIPT_ERR_LADDER_UNSATISFIED);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

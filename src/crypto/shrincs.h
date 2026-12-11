@@ -26,6 +26,16 @@ inline constexpr size_t STATEFUL_MAX_SIZE = 4619;
 inline constexpr size_t STATELESS_SIZE = 5777;
 inline constexpr uint8_t STATELESS_INDICATOR = 255;
 
+/** The length a signature must have, given its first (indicator) byte. */
+constexpr size_t SignatureSize(uint8_t indicator)
+{
+    if (indicator == STATELESS_INDICATOR) return STATELESS_SIZE;
+    const size_t depth{size_t{255} - indicator};                     // FXMSS leaf depth, 1..255
+    const size_t index_bytes{((depth < 64 ? depth : 64) + 7) / 8};   // leaf index width
+    return 1 + 16 + index_bytes + 2 + 32 * 16 + 16 * depth;          // indicator, R, index, WOTS+C, auth path
+}
+static_assert(SignatureSize(254) == STATEFUL_MIN_SIZE && SignatureSize(0) == STATEFUL_MAX_SIZE);
+
 /** Verify a SHRINCS signature over `msg` with context string `ctx` (at most 255 bytes).
  *  Dispatches on the indicator byte. Returns false on any size or encoding error. */
 bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg,

@@ -135,6 +135,18 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height = 0; // No activation delay
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].threshold = 1815; // 90%
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].bit = 3;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].threshold = 1815; // 90%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].bit = 4;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].threshold = 1815; // 90%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].period = 2016;
 
         ApplyDeploymentOptions(opts.dep_opts);
 
@@ -265,6 +277,18 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height = 0; // No activation delay
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].threshold = 1512; // 75%
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].bit = 3;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].threshold = 1512; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].bit = 4;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].threshold = 1512; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].period = 2016;
 
         ApplyDeploymentOptions(opts.dep_opts);
 
@@ -372,6 +396,18 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height = 0; // No activation delay
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].threshold = 1512; // 75%
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].bit = 3;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].threshold = 1512; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].bit = 4;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].threshold = 1512; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].period = 2016;
 
         ApplyDeploymentOptions(opts.dep_opts);
 
@@ -523,6 +559,18 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height = 0; // No activation delay
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].threshold = 1815; // 90%
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].bit = 3;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].threshold = 1815; // 90%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].period = 2016;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].bit = 4;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].threshold = 1815; // 90%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].period = 2016;
 
         ApplyDeploymentOptions(options.dep_opts);
 
@@ -614,6 +662,18 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height = 0; // No activation delay
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].threshold = 108; // 75%
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].period = 144; // Faster than normal for regtest (144 instead of 2016)
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].bit = 3;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].threshold = 108; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1].period = 144; // Faster than normal for regtest (144 instead of 2016)
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].bit = 4;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].min_activation_height = 0; // No activation delay
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].threshold = 108; // 75%
+        consensus.vDeployments[Consensus::DEPLOYMENT_LADDER_TEMPLATE].period = 144; // Faster than normal for regtest (144 instead of 2016)
 
         consensus.nMinimumChainWork = uint256{};
         consensus.defaultAssumeValid = uint256{};

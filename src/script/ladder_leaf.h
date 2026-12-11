@@ -1,0 +1,85 @@
+// Copyright (c) 2026 The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://opensource.org/license/mit/.
+
+#ifndef BITCOIN_SCRIPT_LADDER_LEAF_H
+#define BITCOIN_SCRIPT_LADDER_LEAF_H
+
+#include <script/interpreter.h>
+#include <script/script_error.h>
+#include <script/verify_flags.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+/** Ladder Leaf: a P2MR leaf version whose leaf is a rung of typed conditions (PROTOTYPE).
+ *
+ *  leaf      = n (1 byte, 1..MAX_CONDITIONS) || condition * n
+ *  condition = type (1 byte; bit 0x80 = inverted, SCHEME_LIVE only) || len (CompactSize) || payload
+ *  witness   = exactly one item per condition, in order (then the leaf, the control block and an
+ *              optional annex, as for any P2MR script-path spend).
+ *
+ *  Every condition must hold. Alternatives are other leaves of the tree. Byte values are
+ *  placeholders. */
+namespace ladder {
+
+inline constexpr uint8_t LEAF_VERSION = 0xc6;
+inline constexpr size_t MAX_CONDITIONS = 16;
+inline constexpr uint8_t INVERTED = 0x80;
+
+enum Type : uint8_t {
+    SIG = 0x01,         //!< scheme (1) || public key            witness: signature [|| hashtype]
+    BATCH = 0x02,       //!< scheme (1) || SHA256(K) (32)        witness: 0x01, or K || signature || bitmap
+    OLDER = 0x03,       //!< n (4, LE), relative timelock         witness: empty
+    AFTER = 0x04,       //!< t (4, LE), absolute timelock         witness: empty
+    SHA256 = 0x05,      //!< h (32)                               witness: 32-byte preimage
+    SCHEME_LIVE = 0x06, //!< scheme (1)                           witness: empty
+    // Reserved for later soft forks: layout frozen now, rung holds until activated.
+    TEMPLATE = 0x10,    //!< BIP119 default template hash (32)    witness: empty
+};
+
+enum Scheme : uint8_t {
+    SECP256K1 = 0x01,   //!< BIP340 Schnorr, 32-byte x-only key, 64/65-byte signature
+    SHRINCS = 0x02,     //!< bips#2407, 48-byte key, 548..4,619 or 5,777-byte signature (+ hashtype)
+    // Reserved schemes: key size frozen now, maximum signature size bounds the witness.
+    SLH_DSA_128S = 0x03,
+    ML_DSA_44 = 0x04,
+    FALCON_512 = 0x05,
+    P521 = 0x06,
+};
+
+/** Key and signature sizes of a known scheme (active or reserved). */
+struct SchemeInfo {
+    size_t key_size;
+    size_t max_sig_size; //!< including an optional hashtype byte
+    bool reserved;
+};
+std::optional<SchemeInfo> GetScheme(uint8_t scheme);
+
+struct Condition {
+    uint8_t type;
+    bool inverted;
+    std::span<const unsigned char> payload;
+};
+
+/** Parse a leaf. Returns nullopt if it is malformed (fail-closed: unknown types, wrong payload
+ *  layouts, inversion of anything but SCHEME_LIVE, and trailing bytes all fail). */
+std::optional<std::vector<Condition>> ParseLeaf(std::span<const unsigned char> leaf);
+
+/** Execute a Ladder Leaf. `stack` holds the witness items (annex, leaf and control block removed).
+ *  execdata must have the tapleaf hash and annex initialised; the validation weight budget is set
+ *  here, as BIP342 does. */
+bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<const unsigned char> leaf,
+                 script_verify_flags flags, const BaseSignatureChecker& checker, ScriptExecutionData& execdata,
+                 int64_t witness_size, ScriptError* serror);
+
+//! Validation weight charged per verified signature (placeholders, to be set from measurement).
+inline constexpr int64_t WEIGHT_SCHNORR = 50;
+inline constexpr int64_t WEIGHT_SHRINCS = 50;
+
+} // namespace ladder
+
+#endif // BITCOIN_SCRIPT_LADDER_LEAF_H

@@ -127,6 +127,18 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Batch key outside the leaf <batch key> OP_CHECKSIG_PQ";
         case SCRIPT_ERR_CBV_BITMAP:
             return "Invalid authorised-input bitmap";
+        case SCRIPT_ERR_LADDER_MALFORMED:
+            return "Ladder leaf is malformed";
+        case SCRIPT_ERR_LADDER_WITNESS_COUNT:
+            return "Ladder leaf needs exactly one witness item per condition";
+        case SCRIPT_ERR_LADDER_WITNESS_ITEM:
+            return "Ladder witness item has the wrong size for its condition";
+        case SCRIPT_ERR_LADDER_UNSATISFIED:
+            return "Ladder condition not satisfied";
+        case SCRIPT_ERR_LADDER_SCHEME_RETIRED:
+            return "Ladder SCHEME_LIVE contact is open";
+        case SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED:
+            return "Ladder reserved condition or scheme is not active yet";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

@@ -1135,6 +1135,10 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
 
     script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
     if (m_active_chainstate.m_chainman.GetConsensus().pq_taproot) scriptVerifyFlags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
+    // Ladder Leaf deployments: policy follows the rules the next block is checked with, so a
+    // retired scheme is refused here and an activated reserved condition is no longer discouraged.
+    scriptVerifyFlags |= GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman) &
+                         (SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1 | SCRIPT_VERIFY_LADDER_TEMPLATE);
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -2286,7 +2290,15 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
         flags |= SCRIPT_VERIFY_P2MR;
         flags |= SCRIPT_VERIFY_PQSIG; // placeholder post-quantum checksig, regtest only like P2MR
         flags |= SCRIPT_VERIFY_CBV;
+        flags |= SCRIPT_VERIFY_LADDER_LEAF; // Ladder Leaf prototype, regtest only like P2MR
         if (consensusparams.pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
+    }
+    // Ladder Leaf deployments (never active outside tests that set -vbparams).
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1)) {
+        flags |= SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1;
+    }
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_LADDER_TEMPLATE)) {
+        flags |= SCRIPT_VERIFY_LADDER_TEMPLATE;
     }
 
     // Enforce the DERSIG (BIP66) rule

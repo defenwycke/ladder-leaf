@@ -13,6 +13,14 @@ const std::array<VBDeploymentInfo,Consensus::MAX_VERSION_BITS_DEPLOYMENTS> Versi
         .name = "testdummy",
         .gbt_optional_rule = true,
     },
+    VBDeploymentInfo{
+        .name = "ladder_retire_secp256k1",
+        .gbt_optional_rule = true,
+    },
+    VBDeploymentInfo{
+        .name = "ladder_template",
+        .gbt_optional_rule = true,
+    },
 };
 
 std::string DeploymentName(Consensus::BuriedDeployment dep)
