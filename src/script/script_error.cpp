@@ -137,6 +137,10 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Ladder condition not satisfied";
         case SCRIPT_ERR_LADDER_VOID:
             return "Ladder rung is void: its signature scheme has been flagged";
+        case SCRIPT_ERR_LADDER_ANNEX:
+            return "Ladder Leaf spends take no annex";
+        case SCRIPT_ERR_BATCH_ANNEX:
+            return "An input using the batch rule may not carry an annex";
         case SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED:
             return "Ladder reserved condition or scheme is not active yet";
         case SCRIPT_ERR_OP_CODESEPARATOR:

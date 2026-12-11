@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-// Ladder Leaf (PROTOTYPE): parsing, each condition, the void(scheme) contact under the scheme's
-// flag, reserved conditions before and after activation. SHRINCS and batch spends are covered by
+// Ladder Leaf (PROTOTYPE): parsing, each condition, multi(k), the void(scheme) contact under the
+// scheme's flag, reserved slots. SHRINCS and batch spends are covered by
 // the functional test (feature_ladder_leaf.py), which signs with the BIP SHRINCS reference.
 
 #include <crypto/sha256.h>
@@ -126,6 +126,30 @@ BOOST_AUTO_TEST_CASE(parse_is_fail_closed)
     auto trailing{Leaf({Cond(ladder::SHA256, h)})};
     trailing.push_back(0);
     BOOST_CHECK(!ladder::ParseLeaf(trailing));
+    // At most MAX_LEAF_SIZE bytes in all: here reserved slots of 80 bytes, 16 of them fit (1 + 16 * 82
+    // bytes), and a leaf one byte over the cap fails however it is made up.
+    const valtype fits{Leaf(std::vector<valtype>(16, Cond(ladder::RESERVED_FIRST, valtype(80))))};
+    BOOST_CHECK(ladder::ParseLeaf(fits));
+    valtype over{1, ladder::SHA256, 0xfd, 0x10, 0x27}; // a 10,000-byte payload
+    over.resize(over.size() + 10'000);
+    BOOST_CHECK(!ladder::ParseLeaf(over));
+}
+
+BOOST_AUTO_TEST_CASE(no_annex)
+{
+    // A spend that would pass fails once an annex is appended.
+    const valtype preimage(32, 0x42);
+    valtype h(32);
+    CSHA256().Write(preimage.data(), preimage.size()).Finalize(h.data());
+    Spend s{Leaf({Cond(ladder::SHA256, h)})};
+    CHECK_ERR(s.Run({preimage}), SCRIPT_ERR_OK);
+    s.tx.vin[0].scriptWitness.stack = {preimage, s.leaf, s.control, valtype{ANNEX_TAG, 0x00}};
+    PrecomputedTransactionData txdata;
+    txdata.Init(s.tx, std::vector<CTxOut>{s.spent});
+    ScriptError err{SCRIPT_ERR_UNKNOWN_ERROR};
+    MutableTransactionSignatureChecker checker(&s.tx, 0, AMOUNT, txdata, MissingDataBehavior::ASSERT_FAIL);
+    BOOST_CHECK(!VerifyScript(s.tx.vin[0].scriptSig, s.spent[0].scriptPubKey, &s.tx.vin[0].scriptWitness, BASE, checker, &err));
+    CHECK_ERR(err, SCRIPT_ERR_LADDER_ANNEX);
 }
 
 BOOST_AUTO_TEST_CASE(schnorr_sig_hash_and_timelocks)
@@ -187,32 +211,86 @@ BOOST_AUTO_TEST_CASE(void_contact)
 
 BOOST_AUTO_TEST_CASE(reserved_conditions_are_soft_fork_slots)
 {
-    const valtype tmpl(32, 9);
-    // A rung with an inactive reserved condition holds, whatever else it says (here a SHA256 that
-    // would fail), but policy refuses it. Its layout and witness sizes are still checked.
-    Spend s{Leaf({Cond(ladder::TEMPLATE, tmpl), Cond(ladder::SHA256, valtype(32, 1))})};
-    CHECK_ERR(s.Run({{}, valtype(32, 0)}), SCRIPT_ERR_OK);
-    CHECK_ERR(s.Run({{}, valtype(32, 0)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
-    CHECK_ERR(s.Run({{1}, valtype(32, 0)}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
-    // Once active, the condition is enforced: the wrong template now fails.
-    CHECK_ERR(s.Run({{}, valtype(32, 0)}, BASE | SCRIPT_VERIFY_LADDER_TEMPLATE), SCRIPT_ERR_LADDER_UNSATISFIED);
-
-    // The right template passes once active: compute it the BIP119 way for this transaction.
-    Spend t{Leaf({Cond(ladder::TEMPLATE, tmpl)})};
-    HashWriter seqs, outs;
-    for (const auto& in : t.tx.vin) seqs << in.nSequence;
-    for (const auto& out : t.tx.vout) outs << out;
-    HashWriter ss;
-    ss << t.tx.version << t.tx.nLockTime << uint32_t(t.tx.vin.size()) << seqs.GetSHA256() << uint32_t(t.tx.vout.size()) << outs.GetSHA256() << uint32_t{0};
-    const uint256 th{ss.GetSHA256()};
-    Spend good{Leaf({Cond(ladder::TEMPLATE, valtype(th.begin(), th.end()))})};
-    CHECK_ERR(good.Run({{}}, BASE | SCRIPT_VERIFY_LADDER_TEMPLATE), SCRIPT_ERR_OK);
+    // Types 0x10..0x1f are reserved slots with fixed size limits and no meaning yet. A rung using
+    // one holds, whatever else it says (here a SHA256 that would fail), but policy refuses it.
+    Spend s{Leaf({Cond(ladder::RESERVED_FIRST, valtype(40, 9)), Cond(ladder::SHA256, valtype(32, 1))})};
+    CHECK_ERR(s.Run({valtype(10, 1), valtype(32, 0)}), SCRIPT_ERR_OK);
+    CHECK_ERR(s.Run({valtype(10, 1), valtype(32, 0)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
+    // Their size limits are enforced now, so they cannot carry more data before they mean anything.
+    CHECK_ERR(s.Run({valtype(ladder::RESERVED_MAX_WITNESS_ITEM + 1, 1), valtype(32, 0)}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
+    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::RESERVED_LAST, valtype(ladder::RESERVED_MAX_PAYLOAD))})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::RESERVED_LAST, valtype(ladder::RESERVED_MAX_PAYLOAD + 1))})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::RESERVED_LAST + 1, valtype(32))}))); // beyond the slots: unknown
 
     // A reserved signature scheme is inactive too: the rung holds and policy refuses it.
     Spend r{Leaf({Cond(ladder::SIG, WithScheme(ladder::SLH_DSA_128S, valtype(32, 3)))})};
     CHECK_ERR(r.Run({valtype(100, 1)}), SCRIPT_ERR_OK);
     CHECK_ERR(r.Run({valtype(100, 1)}, BASE | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED), SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED);
     CHECK_ERR(r.Run({valtype(7858, 1)}), SCRIPT_ERR_LADDER_WITNESS_ITEM); // above its frozen maximum
+}
+
+//! One MULTI witness slot: CompactSize length (signatures here are under 253 bytes) then the bytes.
+valtype Slots(const std::vector<valtype>& sigs)
+{
+    valtype out;
+    for (const auto& sig : sigs) {
+        out.push_back(uint8_t(sig.size()));
+        out.insert(out.end(), sig.begin(), sig.end());
+    }
+    return out;
+}
+
+BOOST_AUTO_TEST_CASE(multi_k_of_n)
+{
+    std::vector<CKey> keys(3);
+    valtype payload{2}; // 2 of 3
+    for (auto& k : keys) {
+        k.MakeNewKey(true);
+        const XOnlyPubKey x{k.GetPubKey()};
+        payload.push_back(ladder::SECP256K1);
+        payload.insert(payload.end(), x.begin(), x.end());
+    }
+    Spend s{Leaf({Cond(ladder::MULTI, payload)})};
+    std::vector<valtype> sig(3, valtype(64));
+    for (int i = 0; i < 3; ++i) BOOST_REQUIRE(keys[i].SignSchnorr(s.Sighash(), sig[i], nullptr, uint256::ONE));
+
+    CHECK_ERR(s.Run({Slots({sig[0], {}, sig[2]})}), SCRIPT_ERR_OK);
+    CHECK_ERR(s.Run({Slots({{}, sig[1], sig[2]})}), SCRIPT_ERR_OK);
+    // Exactly k signatures: one is too few, and three are refused too (no padding the witness).
+    CHECK_ERR(s.Run({Slots({sig[0], {}, {}})}), SCRIPT_ERR_LADDER_UNSATISFIED);
+    CHECK_ERR(s.Run({Slots({sig[0], sig[1], sig[2]})}), SCRIPT_ERR_LADDER_UNSATISFIED);
+    // A signature in the wrong slot, a bad one, a missing slot or trailing bytes all fail.
+    CHECK_ERR(s.Run({Slots({sig[1], {}, sig[2]})}), SCRIPT_ERR_SCHNORR_SIG);
+    auto bad{sig[0]};
+    bad[5] ^= 1;
+    CHECK_ERR(s.Run({Slots({bad, {}, sig[2]})}), SCRIPT_ERR_SCHNORR_SIG);
+    CHECK_ERR(s.Run({Slots({sig[0], {}})}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
+    auto trailing{Slots({sig[0], {}, sig[2]})};
+    trailing.push_back(0);
+    CHECK_ERR(s.Run({trailing}), SCRIPT_ERR_LADDER_WITNESS_ITEM);
+
+    // Layout: 1 <= k <= n <= 20, known schemes, whole keys.
+    auto k0{payload};
+    k0[0] = 0;
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::MULTI, k0)})));
+    auto k4{payload};
+    k4[0] = 4;
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::MULTI, k4)})));
+    auto cut{payload};
+    cut.pop_back();
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::MULTI, cut)})));
+    valtype many{1};
+    for (int i = 0; i < 21; ++i) {
+        many.push_back(ladder::SECP256K1);
+        many.insert(many.end(), 32, uint8_t(i));
+    }
+    valtype many_leaf{1, ladder::MULTI, 0xfd, uint8_t(many.size()), uint8_t(many.size() >> 8)};
+    many_leaf.insert(many_leaf.end(), many.begin(), many.end());
+    BOOST_CHECK(!ladder::ParseLeaf(many_leaf));
+    many.resize(1 + 20 * 33);
+    valtype twenty_leaf{1, ladder::MULTI, 0xfd, uint8_t(many.size()), uint8_t(many.size() >> 8)};
+    twenty_leaf.insert(twenty_leaf.end(), many.begin(), many.end());
+    BOOST_CHECK(ladder::ParseLeaf(twenty_leaf));
 }
 
 BOOST_AUTO_TEST_CASE(old_nodes_treat_the_leaf_as_unknown)

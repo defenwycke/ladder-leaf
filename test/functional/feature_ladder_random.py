@@ -31,7 +31,7 @@ from test_framework import shrincs as SH
 
 from feature_ladder_leaf import LEAF_VERSION, LadderLeafTest, ShrincsKey, all_tx_sighash, ladder_leaf_hash, sha256
 
-SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
+SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 SECP256K1, SHRINCS = 0x01, 0x02
 MAX_OLDER = 4
 

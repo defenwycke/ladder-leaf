@@ -103,12 +103,12 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
 }
 
 //! Ladder Leaf (PROTOTYPE) deployments, never active unless -vbparams sets them: void flags for
-//! secp256k1 (bit 3), SHRINCS (bit 2) and P-521 (bit 1), and the reserved TEMPLATE condition (bit 4).
+//! secp256k1 (bit 3), SHRINCS (bit 2) and P-521 (bit 1).
 //! Only bits 0-4 may be used outside regtest.
 static void SetLadderDeployments(Consensus::Params& consensus, int threshold, int period)
 {
     const std::pair<Consensus::DeploymentPos, int> ladder[]{
-        {Consensus::DEPLOYMENT_LADDER_VOID_SECP256K1, 3}, {Consensus::DEPLOYMENT_LADDER_TEMPLATE, 4},
+        {Consensus::DEPLOYMENT_LADDER_VOID_SECP256K1, 3},
         {Consensus::DEPLOYMENT_LADDER_VOID_SHRINCS, 2}, {Consensus::DEPLOYMENT_LADDER_VOID_P521, 1},
     };
     for (const auto& [pos, bit] : ladder) {

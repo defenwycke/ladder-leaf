@@ -43,6 +43,27 @@ uint32_t ReadLE32(std::span<const unsigned char> b)
     return uint32_t{b[0]} | (uint32_t{b[1]} << 8) | (uint32_t{b[2]} << 16) | (uint32_t{b[3]} << 24);
 }
 
+//! A MULTI payload's threshold and keys, or nullopt if its layout is wrong.
+struct MultiKey {
+    uint8_t scheme;
+    std::span<const unsigned char> key;
+};
+std::optional<std::pair<size_t, std::vector<MultiKey>>> MultiKeys(std::span<const unsigned char> p)
+{
+    if (p.empty()) return std::nullopt;
+    const size_t k{p[0]};
+    p = p.subspan(1);
+    std::vector<MultiKey> keys;
+    while (!p.empty()) {
+        const auto s{GetScheme(p[0])};
+        if (!s || p.size() < 1 + s->key_size || keys.size() == MAX_MULTI_KEYS) return std::nullopt;
+        keys.push_back({p[0], p.subspan(1, s->key_size)});
+        p = p.subspan(1 + s->key_size);
+    }
+    if (k < 1 || k > keys.size()) return std::nullopt;
+    return std::make_pair(k, std::move(keys));
+}
+
 //! Whether a condition's payload has its frozen layout.
 bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
 {
@@ -62,24 +83,28 @@ bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
     case AFTER:
         return p.size() == 4;
     case SHA256:
-    case TEMPLATE:
         return p.size() == 32;
     case SCHEME_VOID:
         return p.size() == 1 && GetScheme(p[0]).has_value();
+    case MULTI:
+        return MultiKeys(p).has_value();
     default:
-        return false;
+        return IsReservedType(type) && p.size() <= RESERVED_MAX_PAYLOAD;
     }
 }
 
 //! Whether a condition is a reserved one that is not active under these flags.
 bool Inactive(const Condition& c, script_verify_flags flags)
 {
+    if (IsReservedType(c.type)) return true; // no reserved type is defined yet
     switch (c.type) {
-    case TEMPLATE:
-        return !(flags & SCRIPT_VERIFY_LADDER_TEMPLATE);
     case SIG:
     case BATCH:
         return GetScheme(c.payload[0])->reserved;
+    case MULTI: {
+        const auto keys{MultiKeys(c.payload)};
+        return std::any_of(keys->second.begin(), keys->second.end(), [](const MultiKey& m) { return GetScheme(m.scheme)->reserved; });
+    }
     // SCHEME_VOID is a restriction, never a slot: on a scheme with no flag yet (reserved or not)
     // it simply holds, so it cannot open a rung.
     default:
@@ -103,10 +128,15 @@ bool WitnessItemSizeOK(const Condition& c, size_t size)
     case OLDER:
     case AFTER:
     case SCHEME_VOID:
-    case TEMPLATE:
         return size == 0;
+    case MULTI: {
+        // One length-prefixed slot per key, each at most its scheme's largest signature.
+        size_t max{0};
+        for (const auto& m : MultiKeys(c.payload)->second) max += 3 + GetScheme(m.scheme)->max_sig_size;
+        return size <= max;
+    }
     default:
-        return false;
+        return IsReservedType(c.type) && size <= RESERVED_MAX_WITNESS_ITEM;
     }
 }
 
@@ -127,6 +157,25 @@ bool Charge(ScriptExecutionData& execdata, int64_t weight, ScriptError* serror)
     return true;
 }
 
+//! Check one signature of an active scheme, charging its validation weight.
+bool CheckSig(uint8_t scheme, std::span<const unsigned char> key, std::span<const unsigned char> sig,
+              const BaseSignatureChecker& checker, ScriptExecutionData& execdata, ScriptError* serror)
+{
+    switch (scheme) {
+    case SECP256K1:
+        if (!Charge(execdata, WEIGHT_SCHNORR, serror)) return false;
+        return checker.CheckSchnorrSignature(sig, key, SigVersion::TAPSCRIPT, execdata, serror);
+    case P521:
+        if (!Charge(execdata, WEIGHT_P521, serror)) return false;
+        return checker.CheckLadderP521Signature(sig, key, execdata, serror);
+    case SHRINCS:
+        if (sig.empty() || !Charge(execdata, ShrincsWeight(sig[0]), serror)) return false;
+        return checker.CheckLadderPQSignature(sig, key, execdata, serror);
+    default:
+        return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED); // unreachable: reserved schemes are inactive
+    }
+}
+
 } // namespace
 
 std::optional<SchemeInfo> GetScheme(uint8_t scheme)
@@ -144,7 +193,7 @@ std::optional<SchemeInfo> GetScheme(uint8_t scheme)
 
 std::optional<std::vector<Condition>> ParseLeaf(std::span<const unsigned char> leaf)
 {
-    if (leaf.empty()) return std::nullopt;
+    if (leaf.empty() || leaf.size() > MAX_LEAF_SIZE) return std::nullopt;
     const size_t n{leaf[0]};
     if (n == 0 || n > MAX_CONDITIONS) return std::nullopt;
     leaf = leaf.subspan(1);
@@ -171,6 +220,8 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
 {
     const auto conditions{ParseLeaf(leaf)};
     if (!conditions) return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED);
+    // No annex: nothing in a rung reads one, and it would be data no condition limits.
+    if (!execdata.m_annex_init || execdata.m_annex_present) return Fail(serror, SCRIPT_ERR_LADDER_ANNEX);
     if (stack.size() != conditions->size()) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_COUNT);
     for (size_t i = 0; i < stack.size(); ++i) {
         if (!WitnessItemSizeOK((*conditions)[i], stack[i].size())) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_ITEM);
@@ -196,17 +247,26 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
         const std::span<const unsigned char> item{stack[i]};
         switch (c.type) {
         case SIG: {
-            const auto key{c.payload.subspan(1)};
-            if (c.payload[0] == SECP256K1) {
-                if (!Charge(execdata, WEIGHT_SCHNORR, serror)) return false;
-                if (!checker.CheckSchnorrSignature(item, key, SigVersion::TAPSCRIPT, execdata, serror)) return false;
-            } else if (c.payload[0] == P521) {
-                if (!Charge(execdata, WEIGHT_P521, serror)) return false;
-                if (!checker.CheckLadderP521Signature(item, key, execdata, serror)) return false;
-            } else { // SHRINCS
-                if (item.empty() || !Charge(execdata, ShrincsWeight(item[0]), serror)) return false;
-                if (!checker.CheckLadderPQSignature(item, key, execdata, serror)) return false;
+            if (!CheckSig(c.payload[0], c.payload.subspan(1), item, checker, execdata, serror)) return false;
+            break;
+        }
+        case MULTI: {
+            // One slot per key: a CompactSize length, then that many bytes of signature. Exactly
+            // k slots are filled, so a third party cannot add or drop a signature.
+            const auto keys{MultiKeys(c.payload)};
+            std::span<const unsigned char> rest{item};
+            size_t filled{0};
+            for (const auto& m : keys->second) {
+                const auto len{ReadLength(rest)};
+                if (!len || *len > rest.size()) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_ITEM);
+                const auto sig{rest.first(*len)};
+                rest = rest.subspan(*len);
+                if (sig.empty()) continue;
+                if (++filled > keys->first) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
+                if (!CheckSig(m.scheme, m.key, sig, checker, execdata, serror)) return false;
             }
+            if (!rest.empty()) return Fail(serror, SCRIPT_ERR_LADDER_WITNESS_ITEM);
+            if (filled != keys->first) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
             break;
         }
         case BATCH: {
@@ -239,10 +299,6 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             // The rung is void once a soft fork has flagged the scheme. Flagging can only void
             // rungs, never open one, so every flag is a soft fork and can be added when needed.
             if (SchemeFlagged(c.payload[0], flags)) return Fail(serror, SCRIPT_ERR_LADDER_VOID);
-            break;
-        }
-        case TEMPLATE: {
-            if (!checker.CheckTemplateHash(c.payload)) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
             break;
         }
         default:

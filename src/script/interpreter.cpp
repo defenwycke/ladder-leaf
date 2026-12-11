@@ -1524,33 +1524,20 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
     if (uses_bip341_taproot && m_spent_outputs_ready) {
         m_spent_amounts_single_hash = GetSpentAmountsSHA256(m_spent_outputs);
         m_spent_scripts_single_hash = GetSpentScriptsSHA256(m_spent_outputs);
-        // batching: every input's annex (BIP341 definition, for witness v1 and v2 outputs), so nobody
-        // can add or change one on a batched input, which carries no signature of its own.
-        HashWriter annexes{};
+        // batching: the leaf each input reveals. Inputs that use the batch rule may not carry an
+        // annex (CheckBatchSignature), so annexes are not part of the batch message.
         m_batch_leaf_hashes.assign(txTo.vin.size(), uint256{});
         for (size_t i = 0; i < txTo.vin.size(); ++i) {
             const auto& stack = txTo.vin[i].scriptWitness.stack;
             const CScript& spk = m_spent_outputs[i].scriptPubKey;
             const bool v1v2{spk.size() == 34 && (spk[0] == OP_1 || spk[0] == OP_2) && spk[1] == 32};
             const bool annex{v1v2 && stack.size() >= 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG};
-            if (annex) {
-                annexes << uint8_t{1} << stack.back();
-            } else {
-                annexes << uint8_t{0};
-            }
             // The revealed leaf: script path spends end in leaf, control block (then the annex).
             const size_t n{stack.size() - (annex ? 1 : 0)};
             if (v1v2 && n >= 2 && !stack[n - 1].empty()) {
                 m_batch_leaf_hashes[i] = ComputeTapleafHash(stack[n - 1][0] & TAPROOT_LEAF_MASK, stack[n - 2]);
             }
         }
-        m_batch_annexes_hash = annexes.GetSHA256();
-        HashWriter scriptsigs{};
-        for (const auto& in : txTo.vin) {
-            scriptsigs << in.scriptSig;
-            m_template_any_scriptsig |= !in.scriptSig.empty();
-        }
-        m_template_scriptsigs_hash = scriptsigs.GetSHA256();
         m_bip341_taproot_ready = true;
     }
 }
@@ -1599,7 +1586,6 @@ uint256 SignatureHashAllTx(const T& tx_to, const PrecomputedTransactionData& cac
     ss << cache.m_outputs_single_hash;
     ss << anchor_index;
     ss << (HashWriter{} << std::span{authorised}).GetSHA256();
-    ss << cache.m_batch_annexes_hash;
     // The leaves of the inputs this signature covers, so no one can move a covered input to
     // another leaf with the same batch key.
     HashWriter leaves{};
@@ -1981,22 +1967,6 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderP521Signature(std::span<c
 }
 
 template <class T>
-bool GenericTransactionSignatureChecker<T>::CheckTemplateHash(std::span<const unsigned char> hash) const
-{
-    // BIP119 DefaultCheckTemplateVerifyHash: single SHA256 over version, locktime, the scriptSigs
-    // hash (only if any scriptSig is non-empty), input count, sequences hash, output count,
-    // outputs hash, and this input's index. The per-transaction parts are computed once, in
-    // PrecomputedTransactionData, so a check costs a constant amount of hashing.
-    if (!txdata || !txdata->m_bip341_taproot_ready) return false; // P2MR spends always have it
-    HashWriter ss;
-    ss << txTo->version << txTo->nLockTime;
-    if (txdata->m_template_any_scriptsig) ss << txdata->m_template_scriptsigs_hash;
-    ss << uint32_t(txTo->vin.size()) << txdata->m_sequences_single_hash << uint32_t(txTo->vout.size()) << txdata->m_outputs_single_hash << uint32_t(nIn);
-    const uint256 computed{ss.GetSHA256()};
-    return hash.size() == computed.size() && std::equal(hash.begin(), hash.end(), computed.begin());
-}
-
-template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror) const
 {
     // Batching. The batch key is 0xB1 || SHA256(K). The signature is either
@@ -2007,6 +1977,9 @@ bool GenericTransactionSignatureChecker<T>::CheckBatchSignature(std::span<const 
     //    unused bits zero, own bit set).
     BatchRecord* record{GetBatchRecord()};
     if (!record) return set_error(serror, SCRIPT_ERR_BATCH_NO_CONTEXT);
+    // An input covered by a batch signature has no signature of its own to commit to an annex, and
+    // the batch message does not cover annexes: so no input using the rule may carry one.
+    if (!execdata.m_annex_init || execdata.m_annex_present) return set_error(serror, SCRIPT_ERR_BATCH_ANNEX);
     const uint256 id{BatchContextKeyId(execdata.m_batch_context, uint256{batch_key.subspan<1, 32>()})};
     if (sig.size() == 1) {
         if (sig[0] != BATCH_CLAIM) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
@@ -2584,7 +2557,6 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(LADDER_VOID_SECP256K1),
         FLAG_NAME(LADDER_VOID_SHRINCS),
         FLAG_NAME(LADDER_VOID_P521),
-        FLAG_NAME(LADDER_TEMPLATE),
         FLAG_NAME(DISCOURAGE_LADDER_RESERVED),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
         FLAG_NAME(DISCOURAGE_OP_SUCCESS),

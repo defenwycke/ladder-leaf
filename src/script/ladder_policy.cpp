@@ -209,12 +209,33 @@ public:
             if (!n) return std::nullopt;
             type = name == "older" ? OLDER : AFTER;
             for (int i = 0; i < 4; ++i) payload.push_back(uint8_t(*n >> (8 * i)));
-        } else if (name == "sha256" || name == "template") {
+        } else if (name == "sha256") {
             auto h{Hash32(Word())};
             if (!h) return std::nullopt;
-            if (name == "template" && !ReservedOK("template()")) return std::nullopt;
-            type = name == "sha256" ? SHA256 : TEMPLATE;
+            type = SHA256;
             payload = *h;
+        } else if (name == "multi") {
+            const auto k{Number(Word(), 1, MAX_MULTI_KEYS)};
+            if (!k) return std::nullopt;
+            type = MULTI;
+            payload.push_back(uint8_t(*k));
+            size_t n{0};
+            while (Eat(',')) {
+                const auto key{Key(Word())};
+                if (!key) return std::nullopt;
+                const uint8_t scheme{key->size() == 32 ? SECP256K1 : key->size() == 48 ? SHRINCS : key->size() == 66 ? P521 : uint8_t{0}};
+                if (scheme == 0) {
+                    error = strprintf("multi(): a %u-byte key is not 32 (secp256k1), 48 (shrincs) or 66 (p521) bytes", key->size());
+                    return std::nullopt;
+                }
+                payload.push_back(scheme);
+                payload.insert(payload.end(), key->begin(), key->end());
+                ++n;
+            }
+            if (n < size_t(*k) || n > MAX_MULTI_KEYS) {
+                error = strprintf("multi(): needs between k (%u) and %u keys, got %u", *k, MAX_MULTI_KEYS, n);
+                return std::nullopt;
+            }
         } else if (name == "void") {
             const std::string sname{Word()};
             const auto scheme{SchemeByName(sname)};
@@ -420,7 +441,16 @@ std::string Decompile(std::span<const std::vector<unsigned char>> leaves, const 
                 break;
             }
             case SHA256: parts.push_back("sha256(" + HexStr(pl) + ")"); break;
-            case TEMPLATE: parts.push_back("template(" + HexStr(pl) + ")"); break;
+            case MULTI: {
+                std::string s{strprintf("multi(%u", pl[0])};
+                for (size_t at{1}; at < pl.size();) {
+                    const size_t len{GetScheme(pl[at])->key_size};
+                    s += "," + Hex(pl.subspan(at + 1, len), aliases_by_hex);
+                    at += 1 + len;
+                }
+                parts.push_back(s + ")");
+                break;
+            }
             case SCHEME_VOID: parts.push_back("void(" + std::string{SchemeName(pl[0])} + ")"); break;
             default: return {};
             }

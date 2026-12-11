@@ -28,6 +28,8 @@ namespace ladder {
 
 inline constexpr uint8_t LEAF_VERSION = 0xc6;
 inline constexpr size_t MAX_CONDITIONS = 16;
+//! The largest leaf, in bytes (the pre-Taproot script size limit). Bounds how much data a leaf can carry.
+inline constexpr size_t MAX_LEAF_SIZE = 10'000;
 
 enum Type : uint8_t {
     SIG = 0x01,         //!< scheme (1) || public key            witness: signature [|| hashtype]
@@ -36,9 +38,18 @@ enum Type : uint8_t {
     AFTER = 0x04,       //!< t (4, LE), absolute timelock         witness: empty
     SHA256 = 0x05,      //!< h (32)                               witness: 32-byte preimage
     SCHEME_VOID = 0x06, //!< scheme (1): void once a soft fork flags it   witness: empty
-    // Reserved for later soft forks: layout frozen now, rung holds until activated.
-    TEMPLATE = 0x10,    //!< BIP119 default template hash (32)    witness: empty
+    MULTI = 0x07,       //!< k (1) || (scheme (1) || key) * n, 1 <= k <= n <= MAX_MULTI_KEYS
+                        //!< witness: one slot per key, CompactSize length || signature (0 = no
+                        //!< signature); exactly k signatures, all valid
 };
+
+//! Condition types RESERVED_FIRST..RESERVED_LAST are slots for later soft forks. They mean nothing
+//! yet: only their size limits are fixed now. A rung using one holds until a soft fork defines it,
+//! and policy refuses to relay it until then.
+inline constexpr uint8_t RESERVED_FIRST = 0x10, RESERVED_LAST = 0x1f;
+inline constexpr size_t RESERVED_MAX_PAYLOAD = 80, RESERVED_MAX_WITNESS_ITEM = 520;
+inline constexpr bool IsReservedType(uint8_t type) { return type >= RESERVED_FIRST && type <= RESERVED_LAST; }
+inline constexpr size_t MAX_MULTI_KEYS = 20;
 
 enum Scheme : uint8_t {
     SECP256K1 = 0x01,   //!< BIP340 Schnorr, 32-byte x-only key, 64/65-byte signature

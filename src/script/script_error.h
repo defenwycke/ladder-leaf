@@ -99,6 +99,8 @@ typedef enum ScriptError_t
     SCRIPT_ERR_LADDER_WITNESS_ITEM,    // a witness item has the wrong size for its condition
     SCRIPT_ERR_LADDER_UNSATISFIED,     // a condition does not hold
     SCRIPT_ERR_LADDER_VOID,  // void(scheme) on a flagged scheme
+    SCRIPT_ERR_LADDER_ANNEX, // a Ladder Leaf spend carries an annex
+    SCRIPT_ERR_BATCH_ANNEX,  // an input using the batch rule carries an annex
     SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED, // policy: a reserved condition or scheme that is not active yet
 
     /* Constant scriptCode */

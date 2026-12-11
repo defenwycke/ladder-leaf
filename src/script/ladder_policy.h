@@ -22,14 +22,14 @@
  *
  *    policy = or(P, P, ...) | and(P, P, ...) | thresh(k, P, P, ...) | condition
  *    condition:
- *      pk(KEY)              signature; the scheme follows from the key size (32: secp256k1, 48: shrincs)
+ *      pk(KEY)              signature; the scheme follows from the key size (32: secp256k1, 48: shrincs, 66: p521)
  *      pk(KEY, scheme)      explicit scheme (needed for reserved ones)
  *      batch(KEY)           one SHRINCS signature covers every input with this key (KEY: 48-byte key,
  *                           or the 32-byte SHA256 of it)
  *      older(n) | after(n)  relative / absolute timelock, 1 <= n < 2^31
  *      sha256(H)            32-byte hash; the witness reveals the preimage
  *      void(scheme)         the rung is void once a soft fork flags the scheme
- *      template(H)          BIP119 default template hash (reserved: inactive until a soft fork)
+ *      multi(k, KEY, ...)   k of up to 20 keys sign (schemes follow from key sizes, may be mixed)
  *    KEY = hex | @alias     (aliases map to key bytes)
  *    scheme = secp256k1 | shrincs | slh_dsa_128s | ml_dsa_44 | falcon_512 | p521
  *
@@ -50,7 +50,7 @@ struct CompiledPolicy {
  *  cannot use, a rung over MAX_CONDITIONS, more than MAX_POLICY_RUNGS rungs, and anything
  *  ParseLeaf would reject all return nullopt with `error` set.
  *
- *  Reserved items (template(), a pk() with a reserved scheme) are refused unless allow_reserved:
+ *  Reserved items (a pk() with a reserved scheme) are refused unless allow_reserved:
  *  until a soft fork activates them, a rung holding one can be spent by anyone. */
 std::optional<CompiledPolicy> CompilePolicy(std::string_view policy,
                                             const std::map<std::string, std::vector<unsigned char>>& aliases,

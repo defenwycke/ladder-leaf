@@ -6,8 +6,8 @@
 //
 // ladder_leaf: ParseLeaf and ExecuteLeaf on arbitrary leaves and witnesses, with a checker whose
 //   answers depend only on its inputs. Checks: a parsed leaf has exactly one encoding; the result
-//   and the error agree; activating a reserved condition (TEMPLATE) and dropping the discourage
-//   flag only ever tighten / loosen in the soft-fork direction; flagging secp256k1 only tightens.
+//   and the error agree; the discourage flag only refuses more; flagging any set of schemes only
+//   tightens. Leaves include multi(k) and the reserved slots (0x10..0x1f).
 // ladder_policy: CompilePolicy on arbitrary and on grammar-generated strings. Checks: every leaf
 //   parses; compile(decompile(x)) gives the same leaves; decompile is idempotent; every control
 //   block proves its leaf against the root; the size limits hold.
@@ -59,13 +59,18 @@ public:
         if (serror) *serror = SCRIPT_ERR_PQ_SIG;
         return false;
     }
+    bool CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData&, ScriptError* serror) const override
+    {
+        if (Answer(7, sig, pubkey)) return true;
+        if (serror) *serror = SCRIPT_ERR_SCHNORR_SIG;
+        return false;
+    }
     bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData&, ScriptError* serror) const override
     {
         if (Answer(3, sig, batch_key)) return true;
         if (serror) *serror = SCRIPT_ERR_PQ_SIG;
         return false;
     }
-    bool CheckTemplateHash(std::span<const unsigned char> hash) const override { return Answer(4, hash); }
     bool CheckLockTime(const CScriptNum& n) const override
     {
         const auto v{n.getvch()};
@@ -96,7 +101,8 @@ std::vector<unsigned char> FuzzLeaf(FuzzedDataProvider& fdp)
     const size_t n{fdp.ConsumeIntegralInRange<size_t>(0, ladder::MAX_CONDITIONS + 1)};
     std::vector<unsigned char> leaf{uint8_t(n)};
     for (size_t i = 0; i < n && fdp.remaining_bytes(); ++i) {
-        static constexpr uint8_t TYPES[]{ladder::SIG, ladder::BATCH, ladder::OLDER, ladder::AFTER, ladder::SHA256, ladder::SCHEME_VOID, ladder::TEMPLATE, 0x07, 0x11, 0x81, 0x86};
+        static constexpr uint8_t TYPES[]{ladder::SIG, ladder::BATCH, ladder::OLDER, ladder::AFTER, ladder::SHA256, ladder::SCHEME_VOID,
+                                         ladder::MULTI, ladder::RESERVED_FIRST, ladder::RESERVED_LAST, 0x08, 0x20, 0x81, 0x86};
         uint8_t type{fdp.PickValueInArray(TYPES)};
         std::vector<unsigned char> payload;
         const uint8_t scheme{fdp.ConsumeIntegralInRange<uint8_t>(0, 7)};
@@ -110,8 +116,21 @@ std::vector<unsigned char> FuzzLeaf(FuzzedDataProvider& fdp)
         case ladder::BATCH: payload.push_back(scheme); payload.resize(fdp.ConsumeBool() ? 33 : fdp.ConsumeIntegralInRange<size_t>(1, 40)); break;
         case ladder::OLDER:
         case ladder::AFTER: payload = fdp.ConsumeBytes<unsigned char>(fdp.ConsumeBool() ? 4 : fdp.ConsumeIntegralInRange<size_t>(0, 6)); break;
-        case ladder::SHA256:
-        case ladder::TEMPLATE: payload = fdp.ConsumeBytes<unsigned char>(fdp.ConsumeBool() ? 32 : fdp.ConsumeIntegralInRange<size_t>(0, 40)); break;
+        case ladder::SHA256: payload = fdp.ConsumeBytes<unsigned char>(fdp.ConsumeBool() ? 32 : fdp.ConsumeIntegralInRange<size_t>(0, 40)); break;
+        case ladder::MULTI: {
+            // k, then keys of mostly valid schemes and sizes.
+            const size_t keys{fdp.ConsumeIntegralInRange<size_t>(0, 22)};
+            payload.push_back(fdp.ConsumeIntegralInRange<uint8_t>(0, 23));
+            for (size_t k = 0; k < keys; ++k) {
+                const uint8_t ks{fdp.ConsumeBool() ? uint8_t{ladder::SECP256K1} : fdp.ConsumeIntegralInRange<uint8_t>(0, 7)};
+                const auto info{ladder::GetScheme(ks)};
+                payload.push_back(ks);
+                payload.resize(payload.size() + (info && fdp.ConsumeBool() ? info->key_size : fdp.ConsumeIntegralInRange<size_t>(0, 70)), uint8_t(k));
+            }
+            break;
+        }
+        case ladder::RESERVED_FIRST:
+        case ladder::RESERVED_LAST: payload = fdp.ConsumeBytes<unsigned char>(fdp.ConsumeIntegralInRange<size_t>(0, ladder::RESERVED_MAX_PAYLOAD + 2)); break;
         case ladder::SCHEME_VOID: payload.push_back(scheme); break;
         default: payload = fdp.ConsumeBytes<unsigned char>(fdp.ConsumeIntegralInRange<size_t>(0, 8));
         }
@@ -165,6 +184,19 @@ FUZZ_TARGET(ladder_leaf)
     std::vector<std::vector<unsigned char>> stack;
     const size_t items{conds && fdp.ConsumeBool() ? conds->size() : fdp.ConsumeIntegralInRange<size_t>(0, 18)};
     for (size_t i = 0; i < items; ++i) {
+        if (conds && i < conds->size() && (*conds)[i].type == ladder::MULTI && fdp.ConsumeBool()) {
+            // Slots for a multi condition: length-prefixed signatures, some empty.
+            std::vector<unsigned char> item;
+            const size_t slots{fdp.ConsumeIntegralInRange<size_t>(0, 22)};
+            for (size_t k = 0; k < slots; ++k) {
+                const size_t len{fdp.ConsumeBool() ? 0 : fdp.PickValueInArray({size_t{64}, size_t{65}, size_t{132}, size_t{548}, size_t{3}})};
+                PushCompactSize(item, len);
+                item.resize(item.size() + len, fdp.ConsumeIntegral<uint8_t>());
+            }
+            if (fdp.ConsumeBool()) item.push_back(0);
+            stack.push_back(std::move(item));
+            continue;
+        }
         const size_t size{fdp.ConsumeBool() ? fdp.ConsumeIntegralInRange<size_t>(0, 70) : fdp.PickValueInArray({size_t{0}, size_t{1}, size_t{32}, size_t{64}, size_t{65}, size_t{548}, size_t{5777}, size_t{5778}})};
         stack.emplace_back(size, fdp.ConsumeIntegral<uint8_t>());
         if (!stack.back().empty() && fdp.ConsumeBool()) stack.back()[0] = fdp.PickValueInArray({uint8_t{0x01}, uint8_t{0xfe}, uint8_t{0xff}});
@@ -176,9 +208,6 @@ FUZZ_TARGET(ladder_leaf)
     const Run r{Execute(stack, leaf, base, checker, witness_size)};
     if (!conds) assert(!r.ok && r.err == SCRIPT_ERR_LADDER_MALFORMED);
 
-    // Activating TEMPLATE is a soft fork: whatever passes with it passes without it.
-    const Run t{Execute(stack, leaf, base | SCRIPT_VERIFY_LADDER_TEMPLATE, checker, witness_size)};
-    if (t.ok) assert(r.ok);
     // Policy's discourage flag only refuses more.
     const Run d{Execute(stack, leaf, base | SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED, checker, witness_size)};
     if (d.ok) assert(r.ok);
@@ -205,7 +234,7 @@ std::string FuzzPolicy(FuzzedDataProvider& fdp, int depth)
     static constexpr const char* LEAVES[]{"pk(@a)", "pk(@b)", "pk(@q)", "batch(@q)", "older(144)", "after(500000)",
                                           "sha256(" "0000000000000000000000000000000000000000000000000000000000000000" ")",
                                           "void(secp256k1)", "!void(secp256k1)", "void(shrincs)",
-                                          "template(" "1111111111111111111111111111111111111111111111111111111111111111" ")",
+                                          "multi(1,@a,@q)", "multi(2,@a,@b,@q)", "multi(3,@a)", "multi(0,@a)",
                                           "pk(@a,shrincs)", "!pk(@a)", "older(0)", "pk(@zz)", ""};
     if (depth > 4 || fdp.ConsumeIntegralInRange<int>(0, 3) == 0) return fdp.PickValueInArray(LEAVES);
     static constexpr const char* OPS[]{"or", "and", "thresh"};

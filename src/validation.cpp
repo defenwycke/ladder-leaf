@@ -2276,7 +2276,6 @@ script_verify_flags LadderFlagsAfter(const CBlockIndex* pindexPrev, const Chains
         {Consensus::DEPLOYMENT_LADDER_VOID_SECP256K1, SCRIPT_VERIFY_LADDER_VOID_SECP256K1},
         {Consensus::DEPLOYMENT_LADDER_VOID_SHRINCS, SCRIPT_VERIFY_LADDER_VOID_SHRINCS},
         {Consensus::DEPLOYMENT_LADDER_VOID_P521, SCRIPT_VERIFY_LADDER_VOID_P521},
-        {Consensus::DEPLOYMENT_LADDER_TEMPLATE, SCRIPT_VERIFY_LADDER_TEMPLATE},
     };
     script_verify_flags flags{};
     for (const auto& [pos, flag] : LADDER) {

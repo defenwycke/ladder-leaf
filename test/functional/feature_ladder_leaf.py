@@ -8,12 +8,12 @@ One output carries three rungs, as on the design sheet:
   A  VOID(secp256k1) + SIG(Schnorr)   everyday path, void once a soft fork flags secp256k1
   B  SIG(SHRINCS)                     the post-quantum path
   H  SIG(Schnorr) + SIG(SHRINCS)      hybrid, no void contact: unaffected by the flag
-plus TEMPLATE (reserved) rungs and BATCH coins.
+plus the Core design's leaves (P-521, SHRINCS + P-521), multi(k) rungs, reserved slots and BATCH coins.
 
 The test signs SHRINCS with the BIP reference (bips#2407) and checks, on two nodes:
 - every rung before and after the ladder_void_secp256k1 deployment activates (versionbits);
-- a reserved TEMPLATE rung: consensus-valid but non-standard before ladder_template activates,
-  enforced after;
+- multi(2 of 3) with a Schnorr, a SHRINCS and a P-521 key: any two sign, exactly two;
+- a reserved slot (type 0x10): consensus-valid but never relayed, as no soft fork defines it yet;
 - BATCH: one SHRINCS signature for several inputs, against one signature per input.
 
 --measure prints transaction sizes (vbytes) for the batching comparison.
@@ -32,7 +32,7 @@ from test_framework.util import assert_equal
 from test_framework.wallet import MiniWallet
 
 LEAF_VERSION = 0xc6
-SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
+SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, MULTI, RESERVED = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10
 SECP256K1, SHRINCS, P521 = 0x01, 0x02, 0x06
 BATCHED = b'\x01'
 VOID_ERR = "Ladder rung is void"
@@ -93,7 +93,6 @@ def all_tx_sighash(tx, spent, anchor_index, bitmap, leaf_hashes):
     msg += sha256(b''.join(struct.pack("<I", i.nSequence) for i in tx.vin))
     msg += sha256(b''.join(o.serialize() for o in tx.vout))
     msg += struct.pack("<I", anchor_index) + sha256(bitmap)
-    msg += sha256(b'\x00' * len(tx.vin))
     msg += sha256(b''.join(h for i, h in enumerate(leaf_hashes) if bitmap[i // 8] >> (i % 8) & 1))
     return TaggedHash("Batch/AllTx", msg)
 
@@ -105,7 +104,7 @@ class LadderLeafTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
-        deployments = [VB.format("ladder_void_secp256k1"), VB.format("ladder_void_p521"), VB.format("ladder_template")]
+        deployments = [VB.format("ladder_void_secp256k1"), VB.format("ladder_void_p521")]
         self.extra_args = [deployments, deployments + ["-par=1"]]
 
     # ------------------------------------------------------------------ helpers
@@ -343,43 +342,38 @@ class LadderLeafTest(BitcoinTestFramework):
         for label, vb in rows:
             self.log.info(f"    {label:<50} {vb:>5}")
 
-    # ------------------------------------------------------------------ template
+    # ------------------------------------------------------------------ multi(k) and reserved slots
 
-    def template_coin(self, template_hash):
-        return Coin([("T", leaf(cond(TEMPLATE, template_hash))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
+    def multi_coin(self):
+        """2 of 3, one key of each scheme in one leaf (a 3-of-5 would otherwise need ten leaves)."""
+        payload = bytes([2, SECP256K1]) + self.schnorr_pk + bytes([SHRINCS]) + self.pq.pk + bytes([P521]) + self.p521_pk
+        return Coin([("M", leaf(cond(MULTI, payload))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
 
-    def bip119_hash(self, tx, index):
-        import struct
-        ss = struct.pack("<i", tx.version) + struct.pack("<I", tx.nLockTime)
-        ss += struct.pack("<I", len(tx.vin)) + sha256(b''.join(struct.pack("<I", i.nSequence) for i in tx.vin))
-        ss += struct.pack("<I", len(tx.vout)) + sha256(b''.join(o.serialize() for o in tx.vout))
-        return sha256(ss + struct.pack("<I", index))
-
-    def check_template(self, active):
-        out = [CTxOut(70_000, self.wallet.get_output_script())]
-        # The template commits to the spending transaction's outputs and sequences, not its inputs.
-        dummy = CTransaction()
-        dummy.version = 2
-        dummy.vin = [CTxIn(COutPoint(0, 0), nSequence=0xfffffffd)]
-        dummy.vout = out
-        good = self.bip119_hash(dummy, 0)
-        coins = [self.template_coin(good), self.template_coin(sha256(b"wrong"))]
+    def check_multi(self):
+        coins = [self.multi_coin() for _ in range(4)]
         self.fund(coins)
-        txs = []
-        for c in coins:
-            tx = self.new_tx([c], outputs=out)
-            self.set_witness(tx, 0, c, "T", [b''])
-            txs.append(tx)
-        if not active:
-            for tx in txs:
-                self.reject(tx, "Ladder reserved condition or scheme is not active yet")
-            self.mine_block(txs, accept=True)  # consensus: an inactive reserved condition holds
-            self.log.info("  TEMPLATE rungs non-standard, but a block with both (right and wrong hash) is valid")
-        else:
-            self.accept(txs[0])
-            self.reject(txs[1], "Ladder condition not satisfied")
-            self.mine_block([txs[1]], accept=False, reason="Ladder condition not satisfied")
-            self.log.info("  TEMPLATE enforced: the right template spends, the wrong one is invalid")
+        def spend(coin, pick):
+            tx = self.new_tx([coin])
+            m = self.sighash(tx, [coin], 0, "M")
+            sigs = [sign_schnorr(self.schnorr_sk, m) if 0 in pick else b'',
+                    self.pq.sign(m) if 1 in pick else b'',
+                    P521S.sign(self.p521_sk, m) if 2 in pick else b'']
+            self.set_witness(tx, 0, coin, "M", [b''.join(ser_string(sig) for sig in sigs)])
+            return tx
+        size_ep = self.accept(spend(coins[0], {0, 2}))
+        size_sq = self.accept(spend(coins[1], {0, 1}))
+        self.reject(spend(coins[2], {0}), "Ladder condition not satisfied")
+        self.reject(spend(coins[3], {0, 1, 2}), "Ladder condition not satisfied")
+        self.log.info(f"  multi(2 of Schnorr, SHRINCS, P-521): Schnorr + P-521 {size_ep} vB, Schnorr + SHRINCS {size_sq} vB; one or three signatures refused")
+
+    def check_reserved(self):
+        coin = Coin([("R", leaf(cond(RESERVED, b'\x01' * 20), cond(SHA256, sha256(b"x")))), ("B", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk)))])
+        self.fund([coin])
+        tx = self.new_tx([coin])
+        self.set_witness(tx, 0, coin, "R", [b'', b'\x00' * 32])  # the SHA256 would fail, but the slot makes the rung hold
+        self.reject(tx, "Ladder reserved condition or scheme is not active yet")
+        self.mine_block([tx], accept=True)
+        self.log.info("  reserved slot 0x10: never relayed, but a block holding it is valid (a later soft fork may define it)")
 
     # ------------------------------------------------------------------ batching
 
@@ -448,12 +442,13 @@ class LadderLeafTest(BitcoinTestFramework):
             assert_equal(got["control"], hand.controls[name].hex())
         assert_equal(node.validateaddress(compiled["address"])["scriptPubKey"], hand.spk.hex())
 
-        self.log.info("Before secp256k1 is flagged and before TEMPLATE activates:")
+        self.log.info("Before secp256k1 and P-521 are flagged:")
         self.compare_everyday_sizes()
         self.typical_wallet()
         self.check_rungs(flagged=False)
         self.check_core_design(flagged=False)
-        self.check_template(active=False)
+        self.check_multi()
+        self.check_reserved()
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
 
         self.log.info("Mine through signalling until both deployments are active")
@@ -473,14 +468,12 @@ class LadderLeafTest(BitcoinTestFramework):
         self.generate(node, 1)
         # The first flagged block: the mempool refuses the void rung for it.
         self.reject(tx_a, VOID_ERR)
-        assert_equal(self.status("ladder_template"), "active")
         self.log.info(f"  active at height {node.getdeploymentinfo()['deployments']['ladder_void_secp256k1']['height']}")
 
         self.log.info("After secp256k1 is flagged:")
         self.check_rungs(flagged=True)
         assert_equal(self.status("ladder_void_p521"), "active")
         self.check_core_design(flagged=True)
-        self.check_template(active=True)
 
 
 if __name__ == '__main__':

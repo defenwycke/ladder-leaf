@@ -71,7 +71,7 @@ def sha256(b):
 
 def all_tx_sighash(tx, spent_outputs, anchor_index, bitmap, leaf_hashes):
     """The ALL_TX message: the BIP341 single-SHA256 components, the index of the input carrying the
-    signature, SHA256 of the authorised-input bitmap, the annexes, and the tapleaf hashes of the
+    signature, SHA256 of the authorised-input bitmap and the tapleaf hashes of the
     authorised inputs (leaf_hashes: one 32-byte hash per input)."""
     msg = struct.pack("<I", tx.version) + struct.pack("<I", tx.nLockTime)
     msg += sha256(b''.join(i.prevout.serialize() for i in tx.vin))
@@ -80,7 +80,6 @@ def all_tx_sighash(tx, spent_outputs, anchor_index, bitmap, leaf_hashes):
     msg += sha256(b''.join(struct.pack("<I", i.nSequence) for i in tx.vin))
     msg += sha256(b''.join(o.serialize() for o in tx.vout))
     msg += struct.pack("<I", anchor_index) + sha256(bitmap)
-    msg += sha256(b'\x00' * len(tx.vin))  # per-input annex commitment: none of our inputs has one
     msg += sha256(b''.join(h for i, h in enumerate(leaf_hashes) if bitmap[i // 8] >> (i % 8) & 1))
     return TaggedHash("Batch/AllTx", msg)
 

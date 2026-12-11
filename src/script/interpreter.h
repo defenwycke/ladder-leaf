@@ -169,8 +169,6 @@ enum class script_verify_flag_name : uint8_t {
     SCRIPT_VERIFY_LADDER_VOID_SECP256K1,
     SCRIPT_VERIFY_LADDER_VOID_SHRINCS,
     SCRIPT_VERIFY_LADDER_VOID_P521,
-    // Ladder Leaf: the reserved TEMPLATE condition is active (versionbits deployment ladder_template).
-    SCRIPT_VERIFY_LADDER_TEMPLATE,
     // Ladder Leaf policy: refuse spends of rungs that use a reserved condition or scheme not yet active.
     SCRIPT_VERIFY_DISCOURAGE_LADDER_RESERVED,
 
@@ -241,14 +239,9 @@ struct PrecomputedTransactionData
     bool m_bip143_segwit_ready = false;
 
     std::vector<CTxOut> m_spent_outputs;
-    //! batching: hash of every input's annex (or its absence), for the whole-transaction signature.
-    uint256 m_batch_annexes_hash;
     //! batching: each input's tapleaf hash (leaf version and leaf it reveals), or zero for inputs
     //! that reveal no leaf. The whole-transaction signature commits to those of the inputs it covers.
     std::vector<uint256> m_batch_leaf_hashes;
-    //! Ladder TEMPLATE (BIP119 DefaultCheckTemplateVerifyHash parts), computed once per transaction.
-    uint256 m_template_scriptsigs_hash;
-    bool m_template_any_scriptsig{false};
     //! batching prototype: per-input records, sized to the input count before script checks run.
     //! Each script check writes only its own slot; they are read after all checks complete.
     mutable std::vector<BatchRecord> m_batch_records;
@@ -412,13 +405,6 @@ public:
         return false;
     }
 
-    //! Ladder Leaf TEMPLATE: whether the spending transaction's BIP119 default template hash for
-    //! this input equals `hash`.
-    virtual bool CheckTemplateHash(std::span<const unsigned char> hash) const
-    {
-        return false;
-    }
-
     //! batching: OP_CHECKSIG_PQ with a batch key (records a claim or a whole-transaction signature).
     virtual bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
     {
@@ -496,7 +482,6 @@ public:
     bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
-    bool CheckTemplateHash(std::span<const unsigned char> hash) const override;
     bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     BatchRecord* GetBatchRecord() const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
@@ -539,10 +524,6 @@ public:
         return m_checker.CheckLadderP521Signature(sig, pubkey, execdata, serror);
     }
 
-    bool CheckTemplateHash(std::span<const unsigned char> hash) const override
-    {
-        return m_checker.CheckTemplateHash(hash);
-    }
 
     bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
     {

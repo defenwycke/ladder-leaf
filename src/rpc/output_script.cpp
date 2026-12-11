@@ -360,7 +360,7 @@ static RPCMethod compileladderpolicy()
         "Compile a Ladder Leaf policy (PROTOTYPE) into P2MR leaves, one per rung.\n"
         "The policy is put in disjunctive normal form: every alternative becomes one leaf.\n"
         "Fragments: or, and, thresh(k,...), pk(KEY[,scheme]), batch(KEY), older(n), after(n),\n"
-        "sha256(H), void(scheme), template(H). KEY is hex or @alias.\n",
+        "sha256(H), void(scheme), multi(k,KEY,...). KEY is hex or @alias.\n",
         {
             {"policy", RPCArg::Type::STR, RPCArg::Optional::NO, "The policy"},
             {"aliases", RPCArg::Type::OBJ_USER_KEYS, RPCArg::Optional::OMITTED, "Key aliases: name -> hex key",

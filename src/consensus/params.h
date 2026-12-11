@@ -43,7 +43,6 @@ enum DeploymentPos : uint16_t {
     DEPLOYMENT_LADDER_VOID_SECP256K1,
     DEPLOYMENT_LADDER_VOID_SHRINCS,
     DEPLOYMENT_LADDER_VOID_P521,
-    DEPLOYMENT_LADDER_TEMPLATE,         // Ladder Leaf: activate the reserved TEMPLATE condition
     // NOTE: Also add new deployments to VersionBitsDeploymentInfo in deploymentinfo.cpp
     // Removing an entry may require bumping MinBIP9WarningHeight.
     MAX_VERSION_BITS_DEPLOYMENTS

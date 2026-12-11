@@ -277,10 +277,14 @@ BOOST_AUTO_TEST_CASE(batch_signature_binds_the_whole_transaction)
     out_changed.tx.vout[0].nValue -= 1;
     CheckError(Verify(out_changed.tx, out_changed.spent), 0, SCRIPT_ERR_PQ_SIG);
 
-    // Annex added to a batched input (which has no signature of its own): committed by K's signature.
+    // An annex on a batched input (which has no signature of its own), or on the signing input,
+    // is refused: inputs using the batch rule carry no annex.
     Spend annexed{s};
     annexed.tx.vin[1].scriptWitness.stack.push_back(valtype{ANNEX_TAG, 0x01});
-    CheckError(Verify(annexed.tx, annexed.spent), 0, SCRIPT_ERR_PQ_SIG);
+    CheckError(Verify(annexed.tx, annexed.spent), 1, SCRIPT_ERR_BATCH_ANNEX);
+    Spend annexed0{s};
+    annexed0.tx.vin[0].scriptWitness.stack.push_back(valtype{ANNEX_TAG, 0x01});
+    CheckError(Verify(annexed0.tx, annexed0.spent), 0, SCRIPT_ERR_BATCH_ANNEX);
 
     // Replay in another transaction.
     Spend other{{&o0, &o1}, /*txid_byte=*/2};

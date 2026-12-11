@@ -94,9 +94,15 @@ BOOST_AUTO_TEST_CASE(normal_form)
     BOOST_CHECK(Compile(hashed, {}).leaves == by_key.leaves);
     // Reserved items are refused by default (anyone could spend the output until activation) and
     // compile only when asked for explicitly. void() of a reserved scheme is a plain restriction.
-    BOOST_CHECK(Fails("template(" + std::string(64, '1') + ")").find("reserved") != std::string::npos);
     BOOST_CHECK(Fails("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)").find("reserved") != std::string::npos);
-    Compile("template(" + std::string(64, '1') + ")", ALIASES, /*allow_reserved=*/true);
+    // multi(k, keys): one leaf instead of one per combination; mixed schemes; round trip.
+    const auto m{Compile("multi(2,@a,@pq," + HexStr(Key(0x52, 66)) + ")")};
+    BOOST_CHECK_EQUAL(m.leaves.size(), 1U);
+    BOOST_CHECK_EQUAL(ladder::Decompile(m.leaves, ByHex()), "multi(2,@a,@pq," + HexStr(Key(0x52, 66)) + ")");
+    BOOST_CHECK(Fails("multi(0,@a)").size() > 0);
+    BOOST_CHECK(Fails("multi(3,@a,@b)").find("needs between") != std::string::npos);
+    BOOST_CHECK(Fails("multi(1," + HexStr(Key(1, 33)) + ")").find("33-byte") != std::string::npos);
+    BOOST_CHECK(Fails("template(" + std::string(64, '1') + ")").find("unknown fragment") != std::string::npos);
     Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)", ALIASES, /*allow_reserved=*/true);
     Compile("and(void(slh_dsa_128s),pk(@a))");
     // P-521 is active: a 66-byte key implies it, and it round-trips without the scheme name.
