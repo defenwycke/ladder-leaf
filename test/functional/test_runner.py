@@ -156,6 +156,7 @@ BASE_SCRIPTS = [
     'feature_p2mr.py',
     'feature_batch.py',
     'feature_ladder_leaf.py',
+    'feature_ladder_lightning.py',
     'wallet_deprecated_rbf.py',
     'p2p_invalid_messages.py',
     'rpc_echo_payload.py',
