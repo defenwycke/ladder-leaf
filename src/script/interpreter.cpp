@@ -10,6 +10,7 @@
 #include <crypto/sha256.h>
 #include <prevector.h>
 #include <pubkey.h>
+#include <crypto/shrincs.h>
 #include <script/pqsig.h>
 #include <script/script.h>
 #include <serialize.h>
@@ -415,6 +416,24 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
     assert(false);
 }
 
+std::optional<size_t> CBVKeyScheme(uint8_t key_type)
+{
+    switch (key_type) {
+    case CBV_BATCH_KEY_TYPE: return pqsig::SLHDSA_128S_PUBKEY_SIZE;
+    case CBV_BATCH_KEY_TYPE_SHRINCS: return shrincs::PUBKEY_SIZE;
+    default: return std::nullopt;
+    }
+}
+
+bool PQSignatureSizeOK(size_t pubkey_size, size_t sig_size)
+{
+    if (pubkey_size == pqsig::SLHDSA_128S_PUBKEY_SIZE) return sig_size == pqsig::SLHDSA_128S_SIG_SIZE;
+    if (pubkey_size == shrincs::PUBKEY_SIZE) {
+        return sig_size == shrincs::STATELESS_SIZE || (sig_size >= shrincs::STATEFUL_MIN_SIZE && sig_size <= shrincs::STATEFUL_MAX_SIZE);
+    }
+    return false;
+}
+
 /** OP_CHECKSIG_PQ's signature check, following BIP342's EvalChecksigTapscript: empty signature
  *  = false; validation weight per non-empty signature; unknown public key types succeed (the
  *  upgrade hook OP_CBV's batch key type uses). */
@@ -423,14 +442,14 @@ static bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const
     if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_PQ_PUBKEY_SIZE);
     if (sig.empty()) return true;
     assert(execdata.m_validation_weight_left_init);
-    const bool known{pubkey.size() == 32};
+    const bool known{pubkey.size() == pqsig::SLHDSA_128S_PUBKEY_SIZE || pubkey.size() == shrincs::PUBKEY_SIZE};
     execdata.m_validation_weight_left -= known ? VALIDATION_WEIGHT_PER_PQ_SIGOP : VALIDATION_WEIGHT_PER_SIGOP_PASSED;
     if (execdata.m_validation_weight_left < 0) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
     if (known) return checker.CheckPQSignature(sig, pubkey, execdata, serror);
     // OP_CBV: the batch key type, 0xB0 || SHA256(K), in the exact template only. (Its cost is
     // bounded without extra validation weight: one record per input, and a verification needs a
     // ~7.9 KB witness element.)
-    if ((flags & SCRIPT_VERIFY_CBV) && pubkey.size() == CBV_BATCH_KEY_SIZE && pubkey[0] == CBV_BATCH_KEY_TYPE) {
+    if ((flags & SCRIPT_VERIFY_CBV) && pubkey.size() == CBV_BATCH_KEY_SIZE && CBVKeyScheme(pubkey[0])) {
         // Only the exact leaf <batch key> OP_CHECKSIG_PQ, which can never contain a future opcode.
         if (!execdata.m_pq_template) return set_error(serror, SCRIPT_ERR_CBV_TEMPLATE);
         return checker.CheckCBVBatch(sig, pubkey, execdata, serror);
@@ -1885,8 +1904,9 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
 template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
 {
-    // PLACEHOLDER: an SLH-DSA-SHA2-128s signature of the BIP342 message (SIGHASH_DEFAULT).
-    if (sig.size() != pqsig::SLHDSA_128S_SIG_SIZE) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    // PLACEHOLDER: a post-quantum signature of the BIP342 message (SIGHASH_DEFAULT). The key size
+    // names the scheme: 32 bytes SLH-DSA-SHA2-128s, 48 bytes SHRINCS.
+    if (!PQSignatureSizeOK(pubkey.size(), sig.size())) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
     if (!this->txdata) return HandleMissingData(m_mdb);
     uint256 sighash;
     if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, SIGHASH_DEFAULT, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
@@ -1914,16 +1934,20 @@ bool GenericTransactionSignatureChecker<T>::CheckCBVBatch(std::span<const unsign
         return true;
     }
     const size_t n_in{txTo->vin.size()};
-    if (sig.size() != CBV_KEY_SIZE + pqsig::SLHDSA_128S_SIG_SIZE + (n_in + 7) / 8) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
-    const auto key{sig.first(CBV_KEY_SIZE)};
-    const auto bitmap{sig.subspan(CBV_KEY_SIZE + pqsig::SLHDSA_128S_SIG_SIZE)};
+    const size_t key_size{*CBVKeyScheme(batch_key[0])};
+    const size_t bitmap_size{(n_in + 7) / 8};
+    if (sig.size() < key_size + bitmap_size) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    const size_t pq_sig_size{sig.size() - key_size - bitmap_size};
+    if (!PQSignatureSizeOK(key_size, pq_sig_size)) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    const auto key{sig.first(key_size)};
+    const auto bitmap{sig.subspan(key_size + pq_sig_size)};
     if (CBVKeyId(key) != uint256{batch_key.subspan<1, 32>()}) return set_error(serror, SCRIPT_ERR_PQ_SIG);
     if (n_in % 8 != 0 && (bitmap.back() >> (n_in % 8)) != 0) return set_error(serror, SCRIPT_ERR_CBV_BITMAP);
     if (!((bitmap[nIn / 8] >> (nIn % 8)) & 1)) return set_error(serror, SCRIPT_ERR_CBV_BITMAP);
     if (!this->txdata) return HandleMissingData(m_mdb);
     if (!(this->txdata->m_bip341_taproot_ready && this->txdata->m_spent_outputs_ready)) return HandleMissingData(m_mdb);
     const uint256 sighash{SignatureHashAllTx(*txTo, *this->txdata, nIn, bitmap)};
-    if (!VerifyPQSignature(sig.subspan(CBV_KEY_SIZE, pqsig::SLHDSA_128S_SIG_SIZE), key, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    if (!VerifyPQSignature(sig.subspan(key_size, pq_sig_size), key, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
     record->provides.push_back({id, {bitmap.begin(), bitmap.end()}});
     return true;
 }
@@ -1931,6 +1955,7 @@ bool GenericTransactionSignatureChecker<T>::CheckCBVBatch(std::span<const unsign
 template <class T>
 bool GenericTransactionSignatureChecker<T>::VerifyPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
 {
+    if (pubkey.size() == shrincs::PUBKEY_SIZE) return shrincs::Verify(pubkey, sighash, /*ctx=*/{}, sig);
     return pqsig::VerifySLHDSA128s(pubkey, sig, sighash);
 }
 

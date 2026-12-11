@@ -322,9 +322,16 @@ inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 32 + 7856 + 3072;
 inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SIGOP = 1000;
 
 /** OP_CBV constants (PROVISIONAL values). */
-inline constexpr uint8_t CBV_BATCH_KEY_TYPE = 0xb0; //!< batch key = CBV_BATCH_KEY_TYPE || SHA256(K)
+inline constexpr uint8_t CBV_BATCH_KEY_TYPE = 0xb0; //!< batch key = CBV_BATCH_KEY_TYPE || SHA256(K), K SLH-DSA-SHA2-128s
+inline constexpr uint8_t CBV_BATCH_KEY_TYPE_SHRINCS = 0xb1; //!< the same with K a 48-byte SHRINCS key
 inline constexpr size_t CBV_BATCH_KEY_SIZE = 33;
 inline constexpr size_t CBV_KEY_SIZE = 32;          //!< K, an SLH-DSA-SHA2-128s public key
+
+/** OP_CBV: the size of K for a batch key type, or nullopt if the type is not a batch key. */
+std::optional<size_t> CBVKeyScheme(uint8_t key_type);
+/** Whether a post-quantum signature size fits the scheme named by the public key size
+ *  (32 bytes SLH-DSA-SHA2-128s, 48 bytes SHRINCS). */
+bool PQSignatureSizeOK(size_t pubkey_size, size_t sig_size);
 inline constexpr uint8_t CBV_BATCHED = 0x01;        //!< the 1-byte signature of a batched input
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
