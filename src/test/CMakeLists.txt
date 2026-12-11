@@ -82,6 +82,7 @@ add_executable(test_bitcoin
   pqsig_tests.cpp
   shrincs_tests.cpp
   ladder_leaf_tests.cpp
+  ladder_policy_tests.cpp
   peerman_tests.cpp
   pmt_tests.cpp
   pool_tests.cpp

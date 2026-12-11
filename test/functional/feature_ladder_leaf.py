@@ -293,6 +293,18 @@ class LadderLeafTest(BitcoinTestFramework):
         self.pq = ShrincsKey(b"everyday pq", bytes([SH.FXMSS_SHAPE_UNBALANCED, 16]))
         self.rescue = ShrincsKey(b"rescue", bytes([SH.FXMSS_SHAPE_UNBALANCED, 4]))
 
+        self.log.info("compileladderpolicy builds the same output as the hand-built rungs")
+        policy = "or(and(live(secp256k1),pk(@x)),pk(@pq),and(!live(secp256k1),pk(@rescue)),and(pk(@x),pk(@pq)))"
+        aliases = {"x": self.schnorr_pk.hex(), "pq": self.pq.pk.hex(), "rescue": self.rescue.pk.hex()}
+        compiled = node.compileladderpolicy(policy, aliases)
+        hand = self.rung_coin()
+        assert_equal(compiled["scriptPubKey"], hand.spk.hex())
+        assert_equal(compiled["policy"], policy)
+        for got, name in zip(compiled["leaves"], "ABCH"):
+            assert_equal(got["leaf"], hand.leaves[name].hex())
+            assert_equal(got["control"], hand.controls[name].hex())
+        assert_equal(node.validateaddress(compiled["address"])["scriptPubKey"], hand.spk.hex())
+
         self.log.info("Before retirement and before TEMPLATE activates:")
         self.check_rungs(retired=False)
         self.check_template(active=False)

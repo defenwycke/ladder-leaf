@@ -16,11 +16,13 @@
 #include <rpc/server.h>
 #include <rpc/util.h>
 #include <script/descriptor.h>
+#include <script/ladder_policy.h>
 #include <script/script.h>
 #include <script/signingprovider.h>
 #include <tinyformat.h>
 #include <univalue.h>
 #include <util/check.h>
+#include <util/strencodings.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -351,6 +353,76 @@ static RPCMethod deriveaddresses()
     };
 }
 
+static RPCMethod compileladderpolicy()
+{
+    return RPCMethod{
+        "compileladderpolicy",
+        "Compile a Ladder Leaf policy (PROTOTYPE) into P2MR leaves, one per rung.\n"
+        "The policy is put in disjunctive normal form: every alternative becomes one leaf.\n"
+        "Fragments: or, and, thresh(k,...), pk(KEY[,scheme]), batch(KEY), older(n), after(n),\n"
+        "sha256(H), live(scheme), !live(scheme), template(H). KEY is hex or @alias.\n",
+        {
+            {"policy", RPCArg::Type::STR, RPCArg::Optional::NO, "The policy"},
+            {"aliases", RPCArg::Type::OBJ_USER_KEYS, RPCArg::Optional::OMITTED, "Key aliases: name -> hex key",
+                {
+                    {"name", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "Key bytes"},
+                }},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "policy", "The canonical policy (keys in hex, or @alias)"},
+                {RPCResult::Type::STR_HEX, "root", "The P2MR Merkle root"},
+                {RPCResult::Type::STR_HEX, "scriptPubKey", "OP_2 <root>"},
+                {RPCResult::Type::STR, "address", "The P2MR address"},
+                {RPCResult::Type::ARR, "leaves", "One per rung, in policy order",
+                    {
+                        {RPCResult::Type::OBJ, "", "",
+                            {
+                                {RPCResult::Type::STR, "rung", "The rung as a policy"},
+                                {RPCResult::Type::STR_HEX, "leaf", "The Ladder Leaf"},
+                                {RPCResult::Type::STR_HEX, "control", "The P2MR control block for this leaf"},
+                            }},
+                    }},
+            }},
+        RPCExamples{
+            HelpExampleCli("compileladderpolicy", "\"or(and(live(secp256k1),pk(@a)),pk(@pq))\" '{\"a\":\"<32-byte key>\",\"pq\":\"<48-byte key>\"}'")
+        },
+        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
+        {
+            std::map<std::string, std::vector<unsigned char>> aliases;
+            std::map<std::string, std::string> by_hex;
+            if (!request.params[1].isNull()) {
+                const UniValue& obj{request.params[1].get_obj()};
+                for (const std::string& name : obj.getKeys()) {
+                    const auto bytes{TryParseHex<unsigned char>(obj[name].get_str())};
+                    if (!bytes) throw JSONRPCError(RPC_INVALID_PARAMETER, "alias " + name + " is not hex");
+                    aliases[name] = *bytes;
+                    by_hex[HexStr(*bytes)] = name;
+                }
+            }
+            std::string error;
+            const auto compiled{ladder::CompilePolicy(request.params[0].get_str(), aliases, error)};
+            if (!compiled) throw JSONRPCError(RPC_INVALID_PARAMETER, "policy error: " + error);
+            UniValue leaves{UniValue::VARR};
+            for (size_t i = 0; i < compiled->leaves.size(); ++i) {
+                UniValue l{UniValue::VOBJ};
+                l.pushKV("rung", ladder::Decompile(std::span{compiled->leaves}.subspan(i, 1), by_hex));
+                l.pushKV("leaf", HexStr(compiled->leaves[i]));
+                l.pushKV("control", HexStr(compiled->controls[i]));
+                leaves.push_back(std::move(l));
+            }
+            UniValue result{UniValue::VOBJ};
+            result.pushKV("policy", ladder::Decompile(compiled->leaves, by_hex));
+            result.pushKV("root", HexStr(compiled->root));
+            result.pushKV("scriptPubKey", HexStr(compiled->script_pubkey));
+            result.pushKV("address", EncodeDestination(WitnessUnknown{2, std::vector<unsigned char>(compiled->root.begin(), compiled->root.end())}));
+            result.pushKV("leaves", std::move(leaves));
+            return result;
+        },
+    };
+}
+
 void RegisterOutputScriptRPCCommands(CRPCTable& t)
 {
     static const CRPCCommand commands[]{
@@ -358,6 +430,7 @@ void RegisterOutputScriptRPCCommands(CRPCTable& t)
         {"util", &createmultisig},
         {"util", &deriveaddresses},
         {"util", &getdescriptorinfo},
+        {"util", &compileladderpolicy},
     };
     for (const auto& c : commands) {
         t.appendCommand(c.name, &c);

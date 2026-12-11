@@ -1,0 +1,129 @@
+// Copyright (c) 2026 The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://opensource.org/license/mit/.
+
+#include <script/interpreter.h>
+#include <script/ladder_leaf.h>
+#include <script/ladder_policy.h>
+#include <test/util/setup_common.h>
+#include <util/strencodings.h>
+
+#include <boost/test/unit_test.hpp>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Aliases = std::map<std::string, std::vector<unsigned char>>;
+
+std::vector<unsigned char> Key(unsigned char fill, size_t size) { return std::vector<unsigned char>(size, fill); }
+
+const Aliases ALIASES{
+    {"a", Key(0xaa, 32)}, {"b", Key(0xbb, 32)}, {"c", Key(0xcc, 32)}, {"pq", Key(0x11, 48)}, {"heir", Key(0x22, 48)},
+};
+
+ladder::CompiledPolicy Compile(const std::string& policy, const Aliases& aliases = ALIASES)
+{
+    std::string error;
+    auto c{ladder::CompilePolicy(policy, aliases, error)};
+    BOOST_REQUIRE_MESSAGE(c, policy + ": " + error);
+    return *c;
+}
+
+std::string Fails(const std::string& policy)
+{
+    std::string error;
+    BOOST_CHECK_MESSAGE(!ladder::CompilePolicy(policy, ALIASES, error), "should fail: " + policy);
+    return error;
+}
+
+std::map<std::string, std::string> ByHex()
+{
+    std::map<std::string, std::string> m;
+    for (const auto& [name, key] : ALIASES) m[HexStr(key)] = name;
+    return m;
+}
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(ladder_policy_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(rungs_and_round_trip)
+{
+    // The design-sheet output: everyday Schnorr while secp256k1 is live, a PQ key, a rescue key
+    // that wakes only after retirement, and a hybrid.
+    const std::string policy{"or(and(live(secp256k1),pk(@a)),pk(@pq),and(!live(secp256k1),pk(@heir)),and(pk(@a),pk(@pq)))"};
+    const auto c{Compile(policy)};
+    BOOST_REQUIRE_EQUAL(c.leaves.size(), 4U);
+    BOOST_CHECK_EQUAL(ladder::Decompile(c.leaves, ByHex()), policy);
+    // Every control block proves its leaf against the root, and the output is OP_2 <root>.
+    for (size_t i = 0; i < c.leaves.size(); ++i) {
+        BOOST_CHECK(ladder::ParseLeaf(c.leaves[i]));
+        BOOST_CHECK_EQUAL(c.controls[i][0], ladder::LEAF_VERSION | 1);
+        BOOST_CHECK(ComputeP2MRMerkleRoot(c.controls[i], ComputeTapleafHash(ladder::LEAF_VERSION, c.leaves[i])) == c.root);
+    }
+    BOOST_CHECK_EQUAL(c.script_pubkey.size(), 34U);
+    BOOST_CHECK_EQUAL(c.script_pubkey[0], OP_2);
+    // Without aliases the canonical form is in hex, and compiling it again gives the same leaves.
+    const std::string hex_form{ladder::Decompile(c.leaves)};
+    BOOST_CHECK(Compile(hex_form, {}).leaves == c.leaves);
+    // One rung: the root is the leaf hash and the control block has no path.
+    const auto one{Compile("pk(@pq)")};
+    BOOST_CHECK(one.root == ComputeTapleafHash(ladder::LEAF_VERSION, one.leaves[0]));
+    BOOST_CHECK_EQUAL(one.controls[0].size(), 1U);
+}
+
+BOOST_AUTO_TEST_CASE(normal_form)
+{
+    // and() distributes over or().
+    BOOST_CHECK_EQUAL(ladder::Decompile(Compile("and(pk(@a),or(older(144),sha256(" + std::string(64, '0') + ")))").leaves, ByHex()),
+                      "or(and(pk(@a),older(144)),and(pk(@a),sha256(" + std::string(64, '0') + ")))");
+    // thresh(k, ...) becomes every k-subset, in order.
+    BOOST_CHECK_EQUAL(ladder::Decompile(Compile("thresh(2,pk(@a),pk(@b),pk(@c))").leaves, ByHex()),
+                      "or(and(pk(@a),pk(@b)),and(pk(@a),pk(@c)),and(pk(@b),pk(@c)))");
+    BOOST_CHECK_EQUAL(Compile("thresh(1,pk(@a),pk(@b))").leaves.size(), 2U);
+    BOOST_CHECK_EQUAL(Compile("thresh(3,pk(@a),pk(@b),pk(@c))").leaves.size(), 1U);
+    // An exact repeat inside a rung is dropped.
+    BOOST_CHECK_EQUAL(ladder::Decompile(Compile("and(pk(@a),pk(@a))").leaves, ByHex()), "pk(@a)");
+    // batch() commits SHA256 of the key; given the hash instead, it compiles to the same leaf.
+    const auto by_key{Compile("batch(@pq)")};
+    const std::string hashed{ladder::Decompile(by_key.leaves)};
+    BOOST_CHECK(Compile(hashed, {}).leaves == by_key.leaves);
+    // Reserved conditions compile (they are soft-fork slots), with an explicit scheme where needed.
+    Compile("template(" + std::string(64, '1') + ")");
+    Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)");
+    // Whitespace is allowed.
+    Compile("or( pk(@a) ,\n pk(@pq) )");
+}
+
+BOOST_AUTO_TEST_CASE(fails_closed)
+{
+    Fails("!pk(@a)");                            // only live() inverts
+    Fails("!or(pk(@a),pk(@b))");
+    Fails("multi(1,@a,@b)");                     // unknown fragment
+    Fails("pk(@nobody)");                        // unknown alias
+    Fails("pk(" + std::string(40, 'a') + ")");   // 20-byte key fits no scheme
+    Fails("pk(@a,shrincs)");                     // 32-byte key is not a SHRINCS key
+    Fails("batch(@a,secp256k1)");                // batching is SHRINCS only
+    Fails("batch(" + std::string(20, 'a') + ")");
+    Fails("older(0)");
+    Fails("after(2147483648)");
+    Fails("sha256(00)");
+    Fails("live(rsa)");
+    Fails("or(pk(@a))");                         // or/and need two arguments
+    Fails("thresh(4,pk(@a),pk(@b),pk(@c))");
+    Fails("pk(@a))");                            // trailing characters
+    Fails("pk(@a");
+    // A rung over MAX_CONDITIONS (16).
+    std::string big{"and("};
+    for (int i = 0; i < 17; ++i) big += strprintf("%solder(%d)", i ? "," : "", i + 1);
+    Fails(big + ")");
+    // More than MAX_POLICY_RUNGS alternatives: 13 choose 6 = 1,716.
+    std::string wide{"thresh(6"};
+    for (int i = 0; i < 13; ++i) wide += strprintf(",older(%d)", i + 1);
+    BOOST_CHECK_NE(Fails(wide + ")").find("more than"), std::string::npos);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
