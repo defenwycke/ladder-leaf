@@ -1,3 +1,7 @@
+> **Ladder Leaf prototype.** This fork of Bitcoin Core adds a typed-condition P2MR leaf with SHRINCS
+> signatures, per-scheme retirement and cross-input batching. Start at
+> [doc/ladder-leaf/README.md](doc/ladder-leaf/README.md). Regtest only, not for real funds.
+
 Bitcoin Core integration/staging tree
 =====================================
 

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ladder Leaf design sheet</title>
+<meta name="claude:search" content="An A4 engineering sheet explaining Ladder Leaf, a typed leaf version for Bitcoin's P2MR post-quantum output. It draws spending conditions as a PLC ladder diagram, shows the witness layout, cross-input signature batching with measured sizes, and how a retired signature scheme switches rungs off. Reads like a technical datasheet or schematic.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical design sheet for one reader who wants to understand the mechanism
+   IDEA an A4 engineering drawing of a PLC ladder schematic, with a title block
+   PICTURE the ladder: rails are the output and the spend, rungs are leaves, conditions are contacts
+   COLOUR white paper, black ink, one signal red for the energised path and the flag; night = dark drafting film
+   TYPE Barlow Condensed (drawing lettering) + Inter
+   LAYOUT one A4 column: title block, ladder full width, then two-up figures, then tables */
+:root{color-scheme:light dark;--bg:light-dark(#e9e8e4,#0c0e10);--paper:light-dark(#ffffff,#15181b);--ink:light-dark(#111315,#e8e7e3);--mute:light-dark(#5b6065,#9aa0a6);--rule:light-dark(#c9cccf,#34393e);--acc:light-dark(#d2321b,#ff6b4f);--tint:light-dark(#fbeae6,#2a1713)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.sheet{max-width:210mm;margin:24px auto;background:var(--paper);padding:14mm 13mm 12mm;border:1px solid var(--rule)}
+h1,h2,.tb b{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;letter-spacing:-.01em}
+h1{font-size:44px;line-height:1.02;margin:0}
+h2{font-size:24px;line-height:1.1;margin:0 0 6px}
+p{margin:0 0 8px}
+.lede{font-size:16.5px;max-width:60ch;margin-top:10px}
+.tb{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1.5px solid var(--ink);margin:14px 0 16px;font-size:13px}
+.tb div{padding:6px 8px;border-left:1px solid var(--ink)}
+.tb div:first-child{border-left:0}
+.tb b{display:block;font-size:17px;line-height:1.1}
+figure{margin:0 0 16px}
+figcaption{font-size:13.5px;color:var(--mute);margin-top:4px}
+.scroll{overflow-x:auto}
+.scroll svg{min-width:560px}
+svg{display:block;width:100%;height:auto;font-family:Inter,sans-serif}
+svg text{fill:currentColor}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;border-top:1.5px solid var(--ink);padding-top:12px}
+.sec{border-top:1.5px solid var(--ink);padding-top:12px;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+td code,p code{font-size:12.5px;background:var(--tint);padding:0 3px;border-radius:2px}
+.acc{color:var(--acc)}
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mute);border-top:1px solid var(--rule);padding-top:8px;margin-top:10px}
+@media(max-width:700px){.sheet{margin:0;border:0;padding:20px 16px}.two{grid-template-columns:minmax(0,1fr)}.tb{grid-template-columns:repeat(2,minmax(0,1fr))}.tb div:nth-child(3){border-left:0}.tb div:nth-child(n+3){border-top:1px solid var(--ink)}h1{font-size:36px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 3px}}
+@media print{body{background:#fff}.sheet{margin:0;border:0;max-width:none;padding:0}@page{size:A4;margin:12mm}}
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<h1>Ladder Leaf: typed rungs inside P2MR</h1>
+<p class="lede">A new leaf version for the post-quantum output Bitcoin is converging on. The output and its Merkle tree stay exactly as proposed; only what sits in a leaf changes, from free-form script to a rung of typed conditions. That makes two things possible that script leaves cannot do: switching off one broken signature scheme, rung by rung, with the owner's consent, and one post-quantum signature covering many inputs.</p>
+
+<div class="tb">
+  <div><b>Leaf version 0xc6</b>placeholder; 0xc2 and 0xc4 are SHRINCSnet's, 0xe8 Register Script's</div>
+  <div><b>Fork 1 schemes</b>secp256k1 Schnorr, SHRINCS</div>
+  <div><b>Rung</b>1 to 16 conditions, all must hold</div>
+  <div><b>Status 11.12.2026</b>built on a Core fork; all tests pass on regtest</div>
+</div>
+
+<figure>
+<div class="scroll">
+<svg viewBox="0 0 760 330" role="img" aria-label="Ladder diagram: each rung is one leaf of the P2MR tree. Rung A needs secp256k1 not retired and a Schnorr signature. Rung B needs a SHRINCS signature. Rung C needs secp256k1 retired and a SHRINCS rescue key. A spend reveals one rung.">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker>
+  <g id="no"><line x1="-14" y1="0" x2="-5" y2="0"/><line x1="-5" y1="-11" x2="-5" y2="11"/><line x1="5" y1="-11" x2="5" y2="11"/><line x1="5" y1="0" x2="14" y2="0"/></g>
+  <g id="nc"><line x1="-14" y1="0" x2="-5" y2="0"/><line x1="-5" y1="-11" x2="-5" y2="11"/><line x1="5" y1="-11" x2="5" y2="11"/><line x1="-8" y1="11" x2="8" y2="-11"/><line x1="5" y1="0" x2="14" y2="0"/></g>
+</defs>
+<g stroke="currentColor" stroke-width="2" fill="none">
+  <line x1="70" y1="40" x2="70" y2="300" stroke-width="4"/>
+  <line x1="690" y1="40" x2="690" y2="300" stroke-width="4"/>
+</g>
+<text x="70" y="24" text-anchor="middle" font-size="13" font-weight="600">P2MR output</text>
+<text x="70" y="318" text-anchor="middle" font-size="12">32-byte Merkle root</text>
+<text x="690" y="24" text-anchor="middle" font-size="13" font-weight="600">Spend</text>
+<text x="690" y="318" text-anchor="middle" font-size="12">one rung revealed</text>
+
+<!-- rung A -->
+<g stroke="currentColor" stroke-width="2" fill="none">
+  <line x1="70" y1="90" x2="216" y2="90"/><use href="#nc" x="230" y="90"/><line x1="244" y1="90" x2="406" y2="90"/>
+  <use href="#no" x="420" y="90"/><line x1="434" y1="90" x2="600" y2="90"/>
+  <circle cx="614" cy="90" r="13"/><line x1="627" y1="90" x2="690" y2="90"/>
+</g>
+<text x="14" y="94" font-size="13" font-weight="600">A</text>
+<text x="230" y="70" text-anchor="middle" font-size="12.5" font-weight="600">SCHEME_LIVE</text>
+<text x="230" y="118" text-anchor="middle" font-size="12">secp256k1 not retired</text>
+<text x="420" y="70" text-anchor="middle" font-size="12.5" font-weight="600">SIG Schnorr</text>
+<text x="420" y="118" text-anchor="middle" font-size="12">everyday key, 64 B</text>
+
+<!-- rung B -->
+<g stroke="currentColor" stroke-width="2" fill="none">
+  <line x1="70" y1="170" x2="406" y2="170"/><use href="#no" x="420" y="170"/><line x1="434" y1="170" x2="600" y2="170"/>
+  <circle cx="614" cy="170" r="13"/><line x1="627" y1="170" x2="690" y2="170"/>
+</g>
+<text x="14" y="174" font-size="13" font-weight="600">B</text>
+<text x="420" y="150" text-anchor="middle" font-size="12.5" font-weight="600">SIG SHRINCS</text>
+<text x="420" y="198" text-anchor="middle" font-size="12">548 B stateful, 5,777 B stateless</text>
+<text x="230" y="165" text-anchor="middle" font-size="12" style="fill:var(--mute)">always works: the PQ rung</text>
+
+<!-- rung C -->
+<g stroke="currentColor" stroke-width="2" fill="none">
+  <line x1="70" y1="250" x2="216" y2="250"/><use href="#no" x="230" y="250"/><line x1="244" y1="250" x2="406" y2="250"/>
+  <use href="#no" x="420" y="250"/><line x1="434" y1="250" x2="600" y2="250"/>
+  <circle cx="614" cy="250" r="13"/><line x1="627" y1="250" x2="690" y2="250"/>
+</g>
+<text x="14" y="254" font-size="13" font-weight="600">C</text>
+<text x="230" y="230" text-anchor="middle" font-size="12.5" font-weight="600">SCHEME_LIVE, inverted</text>
+<text x="230" y="278" text-anchor="middle" font-size="12">only after a retirement</text>
+<text x="420" y="230" text-anchor="middle" font-size="12.5" font-weight="600">SIG SHRINCS</text>
+<text x="420" y="278" text-anchor="middle" font-size="12">rescue key</text>
+<g font-size="12"><text x="614" y="62" text-anchor="middle">rung holds</text></g>
+</svg>
+</div>
+<figcaption>Each rung is one leaf of the P2MR Merkle tree; any rung can spend the coin, and every contact on it must close. <b>Rung A</b> is the cheap everyday path, wired through a normally-closed contact on the network's "secp256k1 retired" bit. <b>Rung B</b> is the post-quantum path every wallet must include. <b>Rung C</b> uses the same bit as a normally-open contact, so it only becomes spendable after a retirement. Only the rung used is revealed; the others stay hidden behind Merkle hashes.</figcaption>
+</figure>
+
+<div class="two">
+<figure>
+<h2>What a spend carries</h2>
+<svg viewBox="0 0 360 200" role="img" aria-label="Witness layout: one item per condition, then the leaf bytes, then the control block with the leaf version and the Merkle path.">
+<g stroke="currentColor" stroke-width="1.5" fill="none">
+  <rect x="4" y="30" width="70" height="40"/><rect x="74" y="30" width="96" height="40"/>
+  <rect x="170" y="30" width="110" height="40" style="fill:var(--tint)"/><rect x="280" y="30" width="76" height="40"/>
+</g>
+<g font-size="11.5" text-anchor="middle">
+  <text x="39" y="54">item 1</text><text x="122" y="54">item 2</text><text x="225" y="54">leaf</text><text x="318" y="54">control</text>
+  <text x="80" y="20">one per condition, in order</text>
+</g>
+<g stroke="currentColor" stroke-width="1" fill="none"><path d="M170 70 L40 110"/><path d="M280 70 L356 110"/></g>
+<g stroke="currentColor" stroke-width="1.5" fill="none">
+  <rect x="40" y="110" width="32" height="34"/><rect x="72" y="110" width="40" height="34"/><rect x="112" y="110" width="36" height="34"/><rect x="148" y="110" width="98" height="34"/><rect x="246" y="110" width="110" height="34" stroke-dasharray="4 3"/>
+</g>
+<g font-size="11" text-anchor="middle">
+  <text x="56" y="131">n</text><text x="92" y="131">type</text><text x="130" y="131">len</text><text x="197" y="131">payload</text><text x="301" y="131">next condition</text>
+</g>
+<text x="4" y="172" font-size="11.5">Control block: <tspan font-weight="600">0xc7</tspan> (leaf version 0xc6, low bit set)</text>
+<text x="4" y="190" font-size="11.5">then the 32-byte Merkle path hashes</text>
+</svg>
+<figcaption>No opcodes and no stack. Wrong item counts or wrong sizes fail before any signature is checked, so there are no free-form bytes to fill.</figcaption>
+</figure>
+
+<figure>
+<h2>One signature, many inputs</h2>
+<svg viewBox="0 0 360 200" role="img" aria-label="Batching: input 0 carries the key, one SHRINCS signature and a bitmap; inputs 1 to 3 carry a one-byte claim that the signature authorises them.">
+<g stroke="currentColor" stroke-width="1.5" fill="none">
+  <rect x="4" y="20" width="352" height="44" style="fill:var(--tint)"/>
+  <rect x="4" y="80" width="110" height="34"/><rect x="125" y="80" width="110" height="34"/><rect x="246" y="80" width="110" height="34"/>
+</g>
+<g font-size="11.5">
+  <text x="12" y="38" font-weight="600">input 0: BATCH(SHRINCS, SHA256(K))</text>
+  <text x="12" y="56">witness: K ‖ one signature ‖ bitmap 1111</text>
+  <text x="59" y="101" text-anchor="middle">input 1: 0x01</text><text x="180" y="101" text-anchor="middle">input 2: 0x01</text><text x="301" y="101" text-anchor="middle">input 3: 0x01</text>
+</g>
+<g stroke="var(--acc)" stroke-width="1.5" fill="none" style="stroke:var(--acc)"><path d="M59 64 V78" marker-end="url(#ah)"/><path d="M180 64 V78" marker-end="url(#ah)"/><path d="M301 64 V78" marker-end="url(#ah)"/></g>
+<g font-size="11.5">
+  <text x="4" y="140">The signature covers the whole transaction and</text>
+  <text x="4" y="157">the bitmap; one signature per key, placed in the</text>
+  <text x="4" y="174">lowest input that uses it, so nobody can move it.</text>
+  <text x="4" y="193" class="acc" style="fill:var(--acc)">Each extra input: 59.6 vB, signature or not.</text>
+</g>
+</svg>
+<figcaption>Hash-based signatures cannot be aggregated, so migration would pay a multi-kilobyte signature on every input. This is OP_CBV's rule, used here as a condition.</figcaption>
+</figure>
+</div>
+
+<div class="sec">
+<h2>Measured: batching saves 65 to 86% at ten inputs</h2>
+<table>
+<thead><tr><th>SHRINCS signature</th><th style="text-align:right">Inputs</th><th style="text-align:right">One sig each</th><th style="text-align:right">Batched</th><th style="text-align:right">Saved</th></tr></thead>
+<tbody>
+<tr><td>Stateful, 660 B</td><td style="text-align:right">1</td><td style="text-align:right">283 vB</td><td style="text-align:right">291 vB</td><td style="text-align:right">&minus;2.8%</td></tr>
+<tr><td></td><td style="text-align:right">2</td><td style="text-align:right">511 vB</td><td style="text-align:right">350 vB</td><td style="text-align:right">31.5%</td></tr>
+<tr><td></td><td style="text-align:right">5</td><td style="text-align:right">1,198 vB</td><td style="text-align:right">529 vB</td><td style="text-align:right">55.8%</td></tr>
+<tr><td></td><td style="text-align:right">10</td><td style="text-align:right">2,341 vB</td><td style="text-align:right">827 vB</td><td style="text-align:right">64.7%</td></tr>
+<tr><td>Stateless, 5,777 B</td><td style="text-align:right">1</td><td style="text-align:right">1,562 vB</td><td style="text-align:right">1,570 vB</td><td style="text-align:right">&minus;0.5%</td></tr>
+<tr><td></td><td style="text-align:right">2</td><td style="text-align:right">3,070 vB</td><td style="text-align:right">1,630 vB</td><td style="text-align:right">46.9%</td></tr>
+<tr><td></td><td style="text-align:right">5</td><td style="text-align:right">7,594 vB</td><td style="text-align:right">1,808 vB</td><td style="text-align:right">76.2%</td></tr>
+<tr><td></td><td style="text-align:right">10</td><td style="text-align:right">15,134 vB</td><td style="text-align:right">2,106 vB</td><td style="text-align:right">86.1%</td></tr>
+</tbody>
+</table>
+<p style="margin-top:8px">Real transactions, accepted by the mempool and mined on regtest, one output each. A single input costs 8 vB more batched, because the key travels in the witness. Verify time on a laptop (AMD Ryzen 7 7730U): Schnorr 31.6 &micro;s; SHRINCS stateful 14.6 &micro;s with SHA hardware, 56.2 &micro;s without; stateless 99.3 and 429.2 &micro;s.</p>
+</div>
+
+<div class="sec">
+<h2>Retiring a scheme without confiscation</h2>
+<table>
+<thead><tr><th>Rung</th><th>Before the flag</th><th>After the flag</th></tr></thead>
+<tbody>
+<tr><td>A: SCHEME_LIVE + Schnorr</td><td>spendable</td><td class="acc">switched off: the owner asked for that</td></tr>
+<tr><td>B: SHRINCS</td><td>spendable</td><td>spendable</td></tr>
+<tr><td>C: inverted SCHEME_LIVE + rescue key</td><td>locked</td><td class="acc">spendable</td></tr>
+<tr><td>Hybrid: Schnorr AND SHRINCS, no contact</td><td>spendable</td><td>spendable: still as strong as SHRINCS</td></tr>
+</tbody>
+</table>
+<p style="margin-top:8px">One flag per scheme. It is set by a later soft fork (a versionbits deployment in the prototype) or, as a next step, by an on-chain proof that the curve is broken. The Delving design disables a whole leaf type and so has to ban hybrids; here only rungs that carry the contact are affected.</p>
+</div>
+
+<div class="two">
+<div>
+<h2>Fork 1</h2>
+<table>
+<tbody>
+<tr><td><code>SIG</code></td><td>scheme + key; optional hashtype</td></tr>
+<tr><td><code>BATCH</code></td><td>scheme + SHA256(K)</td></tr>
+<tr><td><code>OLDER</code> <code>AFTER</code></td><td>relative and absolute timelocks</td></tr>
+<tr><td><code>SHA256</code></td><td>32-byte preimage</td></tr>
+<tr><td><code>SCHEME_LIVE</code></td><td>the contact, normal or inverted</td></tr>
+</tbody>
+</table>
+</div>
+<div>
+<h2>Reserved for later forks</h2>
+<table>
+<tbody>
+<tr><td>Conditions</td><td>TEMPLATE (CTV), covenants, PLC logic, anchors</td></tr>
+<tr><td>Schemes</td><td>SLH-DSA, ML-DSA, FALCON, P-521 if ever needed</td></tr>
+<tr><td>Until active</td><td>layout and size checked, rung holds, not relayed</td></tr>
+<tr><td>Activation</td><td>tightens the rules: a soft fork</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div class="sec">
+<h2>Lightning on fork 1</h2>
+<table>
+<thead><tr><th>Output</th><th>Rungs</th></tr></thead>
+<tbody>
+<tr><td>Funding</td><td><code>SIG(A)</code> + <code>SIG(B)</code></td></tr>
+<tr><td>to_local</td><td><code>SHA256(revocation)</code> + <code>SIG(remote)</code>, or <code>OLDER(delay)</code> + <code>SIG(local)</code></td></tr>
+<tr><td>HTLC</td><td><code>SHA256(payment hash)</code> + <code>SIG(remote)</code>; timeout through a pre-signed second stage</td></tr>
+</tbody>
+</table>
+<p style="margin-top:8px">The leaf covers it; the work is in the BOLTs: revocation by secret instead of key arithmetic, no MuSig or PTLCs, and checking that SHRINCS state survives a busy channel. Penalty rungs never carry the contact.</p>
+</div>
+
+<div class="foot"><span>Ladder Leaf design sheet, draft 1</span><span>Defenwycke, 11.12.2026</span><span>Byte values are placeholders</span></div>
+</div>
+</body>
+</html>

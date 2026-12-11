@@ -1,0 +1,179 @@
+# Ladder Leaf: scope and goals (draft 1, 11.12.2026)
+
+> For us to go through together. Supersedes the open parts of `RUNG_TX_PROPOSAL.md` (09.12.2026),
+> which stays as the record. Nothing here is posted. Byte values are placeholders. Numbers marked 📏
+> are measured; anything else is design or arithmetic and must be measured before it goes public.
+
+## Decisions (11.12.2026)
+
+| | Decision |
+|---|---|
+| A | **A rung is a leaf version inside their output** (the 07.12 Core design / BIP 360 P2MR). No container of our own; RUNG_TX v4 stays dead (value-only outputs are a hard fork). |
+| B | **One consensus flag per signature scheme** (at least secp256k1). Owners put a `SCHEME_LIVE` contact on any rung they choose. Replaces their Tripwire. |
+| C | **SHRINCS state is handled by batching plus OP_CBV key windows.** A wallet unsure of its state signs stateless, once per transaction. |
+| D | **Batching uses the OP_CBV v4 form** (full signature + bitmap + claims, lowest-index placement). |
+| E | **Lightning must be able to migrate** on fork 1. It gets its own section below. |
+
+## The pieces and what each achieves
+
+### 1. Rung leaf version
+A leaf holds a rung: a flat list of typed conditions that must all hold (AND). Alternatives are
+separate leaves (OR), as the tree already works. No opcodes, no stack, no interpreter.
+- **Goal:** the smallest consensus surface any PQ leaf language can have, for a migration every
+  wallet must get right under a short timeline.
+- **Goal:** near-zero switching cost: their output, their tree, their schemes; only the leaf differs.
+- **Goal:** cannot be refused, only delayed. A new leaf version on an existing output type is its own
+  soft fork, so it can follow their fork if it does not ride with it.
+
+### 2. Typed signature schemes
+Every signature condition names its scheme in a field consensus reads. Fork 1: **secp256k1
+Schnorr, SHRINCS**. Reserved: SLH-DSA, ML-DSA, FALCON, P-521.
+- **Goal:** consensus and wallets can see which rungs depend on which scheme. Pieces 4 and 5 rely on
+  this; a programmable leaf (Tapscript-like or Register Script) cannot offer it.
+- **Goal:** no P-521 in fork 1. It is a hedge against a *classical* break of secp256k1 and does not
+  stand against Shor. Add it from its reserved ID if that classical break ever shows up.
+
+### 3. Fork-1 conditions
+`PQ_SIG` (with hashtype), `PQ_BATCH`, `OLDER`, `AFTER`, `SHA256`, `SCHEME_LIVE`.
+Multisig is one rung per k-subset (no threshold condition, as in `RUNG_LEAF_SPEC.md`).
+- **Goal:** covers payments, multisig, timelocked vaults and Lightning (see below), nothing more.
+
+### 4. `SCHEME_LIVE(scheme)`: the contact
+- Normal: holds while the scheme is not flagged. The rung drops out when it is.
+- Inverted: holds **only after** the flag, for rescue rungs (for example a proof of seed knowledge).
+- Takes no witness data, so inversion is safe.
+- **Goal:** owners consent at creation, so switching off a scheme is not confiscation.
+- **Goal:** hybrid rungs (`PQ_SIG secp256k1 AND PQ_SIG SHRINCS`) stay legal: they leave the contact
+  off and stay as strong as SHRINCS. Their design bans hybrids because a leaf-wide switch would
+  confiscate them.
+
+### 5. The flag
+One flag per scheme family. It is set by **whichever comes first**:
+- a later soft fork, or
+- an on-chain proof of a break: a valid signature under a NUMS key for that scheme
+  (`"RungTrip/secp256k1"`), effective after a confirmation delay (about 100 blocks, to be decided)
+  so a reorg cannot make it flap.
+- **Goal:** a stated expectation that classical signatures retire, with a trigger nobody can fake,
+  that only touches rungs whose owners opted in.
+
+### 6. `PQ_BATCH` (OP_CBV v4, unchanged)
+One whole-transaction signature per key per transaction; other inputs claim it with an empty item
+and a bitmap bit.
+- **Goal:** migration fits in block space. A hash-based scheme cannot aggregate; this removes the
+  repeat signature per input, the piece missing from the Core design and from Register Script.
+- **Goal:** makes the SHRINCS stateless fallback (5,777 B) affordable, because it is paid once per
+  transaction (decision C).
+- 📏 against SLH-DSA-128s: marginal batched input 59.3 vB vs ~2,000 vB. **Must be re-measured on
+  SHRINCS**, stateful and stateless, before any number is published.
+
+### 7. Reserved conditions for later forks
+IDs and field layouts are frozen in fork 1. Until activated:
+- the parser checks layout and size caps as for any condition;
+- a reserved condition makes **its whole rung hold**, ignoring inversion and the other conditions
+  (otherwise an inverted reserved condition turns an invalid spend valid at activation = hard fork);
+- policy refuses to relay or mine any spend that touches one.
+
+Each group activates through its own versionbits deployment. IDs that are neither active nor
+reserved are rejected.
+- **Goal:** every later feature is a clean soft fork.
+- **Goal:** unlike OP_SUCCESS, parse-time anti-spam caps cover inactive conditions too.
+- **Cost:** a reserved condition's layout is fixed, so later-fork specs must be finished first.
+
+### 8. Wallet rule
+Every output carries at least one PQ rung without a `SCHEME_LIVE` contact. Standardness and wallets,
+not consensus (hidden leaves cannot be checked at spend time, same as their design).
+- **Goal:** funds stay spendable after any flag.
+
+## Lightning (decision E)
+
+The fork-1 conditions express an HTLC channel:
+
+| Output | Rungs |
+|---|---|
+| Funding 2-of-2 | `PQ_SIG(A) AND PQ_SIG(B)` |
+| to_local | `SHA256(rev) AND PQ_SIG(remote)` · `OLDER(delay) AND PQ_SIG(local)` |
+| Offered / received HTLC | revocation rung · `SHA256(payment_hash) AND PQ_SIG(remote)` · timeout via pre-signed second stage (`AFTER`) |
+
+Work that falls on the Lightning protocol (BOLTs), not on the leaf:
+1. **Revocation without EC arithmetic.** Per-commitment points and revocation keys add EC points.
+   Replace with a revocation *secret* checked by `SHA256`.
+2. **No MuSig.** Cooperative close is two PQ signatures.
+3. **No adaptor signatures**, so no PTLCs. HTLCs stay.
+4. **Signature volume.** Every update signs the commitment and each HTLC transaction. That collides
+   with SHRINCS stateful limits; off-chain signatures probably use the stateless path (bandwidth,
+   not block space). To check.
+5. **Sighash flags.** `PQ_SIG` needs `SINGLE|ANYONECANPAY` for pre-signed HTLC transactions.
+6. **No `SCHEME_LIVE` on penalty or claim rungs.** A flag firing mid-channel would let a cheater
+   escape. Lightning rungs are PQ or hybrid.
+
+## The other leaf languages
+
+| | Core design (07.12) | Register Script (Rubin) | Rung leaf |
+|---|---|---|---|
+| Placement | new P2MR-style output, two leaf versions | P2MR leaf version (`0xe8`, provisional) | P2MR leaf version (`0xc6`, placeholder; `0xc2`/`0xc4` are SHRINCSnet's) |
+| Leaf model | Tapscript-like | register VM: 15 registers, bounded loops, work budget | typed AND-list, no interpreter |
+| Schemes | SHRINCS, P-521, secp256k1 hybrids | written as programs (SLH-DSA, WOTS, SHRINCS, Schnorr, P-521, custom curves) | typed field read by consensus |
+| Hybrid | AND within a leaf; hybrids cannot be switched off apart | OR between two leaves | AND within a rung, contact optional |
+| Retiring a scheme | Tripwire, whole ECC leaf type | none (spend the other leaf) | per-scheme flag, per-rung opt-in |
+| Batching | none | none (digest caching only) | `PQ_BATCH` |
+| Future features | not specified | OP_SUCCESS markers | reserved IDs, frozen layouts |
+| Anti-spam | Script limits | work budget funded by witness bytes | typed fields, structural caps |
+| Tooling | institutional backing | C11 interpreter, Python demo, Lean proofs, playground | Ladder code base (Core v30 fork), OP_CBV prototype |
+
+What this means for us:
+- Register Script **validates option A**: a new leaf language under P2MR is a recognised route.
+- It is the opposite philosophy: wallets *program* signature schemes; Rung *names* them. That gives
+  us the two things it cannot do, **per-scheme retirement** and **native batching**, and costs us
+  flexibility. Lead with those two.
+- Its work budget (witness bytes fund verification work) is a well-built cost model. Check whether
+  Rung needs one: typed conditions have fixed costs, but SHRINCS verify time per byte should be
+  measured against Schnorr.
+- It is ahead on rigour (Lean proofs, interpreter). Our answer has to be measurements and a small
+  spec, not breadth.
+- Not verified: the 3.3-7.7x speed claim in press coverage was not on the pages read.
+
+## Open items
+
+1. **Flag details:** NUMS derivation per scheme, the delay length, whether a trip can ever be undone
+   (proposal: never).
+2. **Rescue rung:** what an inverted `SCHEME_LIVE` rung actually checks (seed-knowledge proof needs
+   its own condition, so it is a later fork; say so).
+3. **Re-measure on SHRINCS:** batched vs unbatched, stateful vs stateless, with key windows.
+4. **Lightning:** go through points 1-6 with someone who knows the BOLTs; signature volume first.
+5. **Positioning: DECIDED 11.12.2026, offer both.**
+   - **Track 1, `PQ_BATCH` on its own.** Works in any leaf language: in the Core design's
+     Tapscript-like leaf as the OP_CBV v4 batch key type (`0xB0 || SHA256(K)` through the
+     unknown-key-type hook), in Register Script as an op, in a rung as a condition. The ask is small
+     and nobody else owns it.
+   - **Track 2, the rung leaf.** The full proposal, with `PQ_BATCH` as a built-in condition and
+     `SCHEME_LIVE` as the thing other leaf languages cannot express.
+   - The two must not depend on each other. If the rung leaf is declined, batching still stands;
+     if batching lands in their leaf first, the rung leaf reuses the same rule. One transaction-level
+     batch rule, shared by every leaf type (context-bound, as in v4).
+   - Still to decide: one Delving post that presents both, or two posts (batching first).
+
+## Sources
+- Core design, 07.12.2026: https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338
+- Register Script: https://jeremyrubin.github.io/regscript/index.html ·
+  spec https://jeremyrubin.github.io/regscript/guide/text/register-script.html ·
+  hybrids https://jeremyrubin.github.io/regscript/guide/text/p2mr-hybrid-signatures.html
+- Forklog on the Core design: https://forklog.com/en/bitcoin-developers-outline-post-quantum-upgrade-with-shrincs-p-521/
+
+## Build log
+
+- 11.12.2026: name **Ladder Leaf**; leaf version moved to **`0xc6`** (SHRINCSnet uses `0xc2` for its PQ
+  Tapscript leaf and `0xc4` for P-521; Register Script `0xe8`).
+- 11.12.2026: SHRINCS verifier ported to C++ (`core/src/crypto/shrincs.{h,cpp}`, branch `ladder-leaf` of
+  private `defenwycke/op-cbv`): 574/574 BIP vectors, 41/41 SHRINCSnet vectors. Key type for the
+  placeholder PQ checksig and OP_CBV batch key `0xb1`.
+- 11.12.2026: Ladder Leaf consensus code, versionbits deployments `ladder_retire_secp256k1` (bit 3) and
+  `ladder_template` (bit 4). Unit tests and `feature_ladder_leaf.py` (2 nodes, real blocks) pass:
+  rungs before/after retirement, TEMPLATE inactive (non-standard, consensus-valid) then enforced, batching.
+- 11.12.2026 measured (AMD Ryzen 7 7730U, `bench_bitcoin`): verify Schnorr 31.6 us; SHRINCS stateful
+  14.6 us (SHA-NI) / 56.2 us (portable SHA256); stateless 99.3 / 429.2 us. Validation weights set from
+  the portable figures: Schnorr 50, SHRINCS stateful 100, stateless 700.
+- 11.12.2026 measured sizes (regtest, mined, one output): single spends Schnorr 138 vB, SHRINCS
+  stateful 263 vB, hybrid 292 vB. Batching (vB, one sig each -> batched): stateful 660 B sig
+  283->291 (1 input), 511->350 (2), 1198->529 (5), 2341->827 (10, -64.7%); stateless 1562->1570,
+  3070->1630, 7594->1808, 15134->2106 (10, -86.1%). Each extra batched input: 59.6 vB.
+- Design sheet (A4): `ladder_leaf_a4.html`, published as an artifact.
