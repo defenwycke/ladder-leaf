@@ -159,13 +159,19 @@ enum class script_verify_flag_name : uint8_t {
     // post-quantum leaves. Regtest with -test=pqtaproot only.
     SCRIPT_VERIFY_PQSIG_TAPROOT,
 
-    // OP_CBV: the batch public key type for OP_CHECKSIG_PQ (one signature for several inputs).
-    SCRIPT_VERIFY_CBV,
+    // batching: the batch public key type for OP_CHECKSIG_PQ (one signature for several inputs).
+    SCRIPT_VERIFY_BATCH,
 
     // Ladder Leaf: P2MR leaf version 0xc6 holds a rung of typed conditions. Regtest only, like P2MR.
     SCRIPT_VERIFY_LADDER_LEAF,
-    // Ladder Leaf: secp256k1 is retired (versionbits deployment ladder_retire_secp256k1).
-    SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1,
+    // Ladder Leaf: a signature scheme is flagged; leaves with void(scheme) are void (one deployment
+    // per scheme, ladder_void_<scheme>).
+    SCRIPT_VERIFY_LADDER_VOID_SECP256K1,
+    SCRIPT_VERIFY_LADDER_VOID_SHRINCS,
+    SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S,
+    SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44,
+    SCRIPT_VERIFY_LADDER_VOID_FALCON_512,
+    SCRIPT_VERIFY_LADDER_VOID_P521,
     // Ladder Leaf: the reserved TEMPLATE condition is active (versionbits deployment ladder_template).
     SCRIPT_VERIFY_LADDER_TEMPLATE,
     // Ladder Leaf policy: refuse spends of rungs that use a reserved condition or scheme not yet active.
@@ -186,9 +192,9 @@ inline constexpr script_verify_flags::value_type MAX_SCRIPT_VERIFY_FLAGS = ((scr
 
 bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, script_verify_flags flags, ScriptError* serror);
 
-/** OP_CBV: what one input's script execution recorded. Keys are named by their id, SHA256 of the
- *  post-quantum public key bound to the leaf's context (see CBVContextKeyId). */
-struct CBVRecord
+/** batching: what one input's script execution recorded. Keys are named by their id, SHA256 of the
+ *  post-quantum public key bound to the leaf's context (see BatchContextKeyId). */
+struct BatchRecord
 {
     //! An ALL_TX signature verified in this input: the signer's key id and the bitmap of inputs it
     //! authorises (bit i of byte i/8 = input i; signed, so it cannot be changed).
@@ -203,22 +209,22 @@ struct CBVRecord
     std::vector<Provide> provides;
 };
 
-/** Transaction-level OP_CBV rule outcome. */
-enum class CBVResult {
+/** Transaction-level batching rule outcome. */
+enum class BatchResult {
     OK,
     MISSING_SIGNATURE,   //!< a claimed key has no ALL_TX signature in the transaction
     DUPLICATE_SIGNATURE, //!< a key has ALL_TX signatures in more than one place
     NOT_AUTHORISED,      //!< a claiming input is not in the signature's authorised set
 };
 
-/** Check the transaction-level OP_CBV rule over the per-input records (one per input, in order):
+/** Check the transaction-level batching rule over the per-input records (one per input, in order):
  *  1. every key id has at most one ALL_TX signature in the transaction, claimed or not;
  *  2. every claim (input i, key id) has that signature, and its authorised set contains i.
  *  Soft-fork safety: records only come from the fixed leaf <batch key> OP_CHECKSIG_PQ, which can
  *  never contain a future opcode, and are bound to their context (output type and leaf version), so
  *  enabling this in a new context later cannot satisfy existing claims. */
-CBVResult CheckCBVTransaction(std::span<const CBVRecord> records);
-std::string CBVResultString(CBVResult result);
+BatchResult CheckBatchTransaction(std::span<const BatchRecord> records);
+std::string BatchResultString(BatchResult result);
 
 struct PrecomputedTransactionData
 {
@@ -238,11 +244,17 @@ struct PrecomputedTransactionData
     bool m_bip143_segwit_ready = false;
 
     std::vector<CTxOut> m_spent_outputs;
-    //! OP_CBV: hash of every input's annex (or its absence), for the whole-transaction signature.
-    uint256 m_cbv_annexes_hash;
-    //! OP_CBV prototype: per-input records, sized to the input count before script checks run.
+    //! batching: hash of every input's annex (or its absence), for the whole-transaction signature.
+    uint256 m_batch_annexes_hash;
+    //! batching: each input's tapleaf hash (leaf version and leaf it reveals), or zero for inputs
+    //! that reveal no leaf. The whole-transaction signature commits to those of the inputs it covers.
+    std::vector<uint256> m_batch_leaf_hashes;
+    //! Ladder TEMPLATE (BIP119 DefaultCheckTemplateVerifyHash parts), computed once per transaction.
+    uint256 m_template_scriptsigs_hash;
+    bool m_template_any_scriptsig{false};
+    //! batching prototype: per-input records, sized to the input count before script checks run.
     //! Each script check writes only its own slot; they are read after all checks complete.
-    mutable std::vector<CBVRecord> m_cbv_records;
+    mutable std::vector<BatchRecord> m_batch_records;
     //! Whether m_spent_outputs is initialized.
     bool m_spent_outputs_ready = false;
 
@@ -301,8 +313,8 @@ struct ScriptExecutionData
     bool m_pq_leaf = false;
     //! PLACEHOLDER: this leaf is exactly <pubkey> OP_CHECKSIG_PQ.
     bool m_pq_template = false;
-    //! OP_CBV: the leaf's context (output type and leaf version); records are bound to it.
-    uint8_t m_cbv_context = 0;
+    //! batching: the leaf's context (output type and leaf version); records are bound to it.
+    uint8_t m_batch_context = 0;
 };
 
 /** Signature hash sizes */
@@ -324,7 +336,7 @@ inline constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
 inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
 
 /** PLACEHOLDER post-quantum checksig constants. */
-//! Size limit for the single witness element of a <pubkey> OP_CHECKSIG_PQ leaf: covers an OP_CBV
+//! Size limit for the single witness element of a <pubkey> OP_CHECKSIG_PQ leaf: covers a batch
 //! signature (48-byte SHRINCS key, 5,777-byte stateless signature, bitmap for the largest
 //! possible transaction).
 inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 48 + 5777 + 3072;
@@ -335,16 +347,16 @@ inline constexpr size_t MAX_PQ_WITNESS_ELEMENT_SIZE = 48 + 5777 + 3072;
 inline constexpr int64_t VALIDATION_WEIGHT_PER_SHRINCS_STATEFUL = 100;
 inline constexpr int64_t VALIDATION_WEIGHT_PER_SHRINCS_STATELESS = 700;
 
-/** OP_CBV constants (PROVISIONAL values). */
-inline constexpr uint8_t CBV_BATCH_KEY_TYPE = 0xb1; //!< batch key = CBV_BATCH_KEY_TYPE || SHA256(K), K a 48-byte SHRINCS key
-inline constexpr size_t CBV_BATCH_KEY_SIZE = 33;
+/** batching constants (PROVISIONAL values). */
+inline constexpr uint8_t BATCH_KEY_TYPE = 0xb1; //!< batch key = BATCH_KEY_TYPE || SHA256(K), K a 48-byte SHRINCS key
+inline constexpr size_t BATCH_KEY_SIZE = 33;
 
-/** OP_CBV: the size of K for a batch key type, or nullopt if the type is not a batch key. */
-std::optional<size_t> CBVKeyScheme(uint8_t key_type);
+/** batching: the size of K for a batch key type, or nullopt if the type is not a batch key. */
+std::optional<size_t> BatchKeyScheme(uint8_t key_type);
 /** Whether a post-quantum signature has exactly the length its scheme (named by the public key
  *  size; 48 bytes: SHRINCS, the only one) and its indicator byte require. */
 bool PQSignatureSizeOK(size_t pubkey_size, std::span<const unsigned char> sig);
-inline constexpr uint8_t CBV_BATCHED = 0x01;        //!< the 1-byte signature of a batched input
+inline constexpr uint8_t BATCH_CLAIM = 0x01;        //!< the 1-byte signature of a batched input
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
 extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
@@ -404,14 +416,14 @@ public:
         return false;
     }
 
-    //! OP_CBV: OP_CHECKSIG_PQ with a batch key (records a claim or a whole-transaction signature).
-    virtual bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
+    //! batching: OP_CHECKSIG_PQ with a batch key (records a claim or a whole-transaction signature).
+    virtual bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
     {
         return false;
     }
 
-    //! OP_CBV prototype: where this input's OP_CBV records go, or nullptr if there is no transaction context.
-    virtual CBVRecord* GetCBVRecord() const
+    //! batching prototype: where this input's batching records go, or nullptr if there is no transaction context.
+    virtual BatchRecord* GetBatchRecord() const
     {
         return nullptr;
     }
@@ -438,20 +450,21 @@ enum class MissingDataBehavior
     FAIL,         //!< Just act as if the signature was invalid
 };
 
-/** OP_CBV: the whole-transaction signature hash. Commits to version, locktime, every input's
+/** batching: the whole-transaction signature hash. Commits to version, locktime, every input's
  *  outpoint, amount, scriptPubKey and sequence, every output, the index of the input that carries
- *  the signature, the bitmap of inputs it authorises, and every input's annex. Requires BIP341
+ *  the signature, the bitmap of inputs it authorises, every input's annex, and the tapleaf hash of
+ *  each authorised input (zero if it reveals no leaf). Requires BIP341
  *  precomputed data. */
 template<typename T>
 uint256 SignatureHashAllTx(const T& tx_to, const PrecomputedTransactionData& cache, uint32_t anchor_index, std::span<const unsigned char> authorised);
 
-/** OP_CBV: SHA256 of the post-quantum public key K (the batch key is CBV_BATCH_KEY_TYPE || this). */
-uint256 CBVKeyId(std::span<const unsigned char> pubkey);
+/** batching: SHA256 of the post-quantum public key K (the batch key is BATCH_KEY_TYPE || this). */
+uint256 BatchKeyId(std::span<const unsigned char> pubkey);
 //! The id used inside the transaction rule: key id bound to the leaf's deployment context.
-uint256 CBVContextKeyId(uint8_t context, const uint256& key_id);
-inline constexpr uint8_t CBV_CONTEXT_P2MR_TAPSCRIPT = 1;
-inline constexpr uint8_t CBV_CONTEXT_TAPROOT_TAPSCRIPT = 2; // prototype stand-in for P2TRv2
-inline constexpr uint8_t CBV_CONTEXT_P2MR_LADDER = 3;      // Ladder Leaf BATCH conditions
+uint256 BatchContextKeyId(uint8_t context, const uint256& key_id);
+inline constexpr uint8_t BATCH_CONTEXT_P2MR_TAPSCRIPT = 1;
+inline constexpr uint8_t BATCH_CONTEXT_TAPROOT_TAPSCRIPT = 2; // prototype stand-in for P2TRv2
+inline constexpr uint8_t BATCH_CONTEXT_P2MR_LADDER = 3;      // Ladder Leaf BATCH conditions
 
 template<typename T>
 bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
@@ -480,8 +493,8 @@ public:
     bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckTemplateHash(std::span<const unsigned char> hash) const override;
-    bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
-    CBVRecord* GetCBVRecord() const override;
+    bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    BatchRecord* GetBatchRecord() const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
     bool CheckSequence(const CScriptNum& nSequence) const override;
 };
@@ -522,14 +535,14 @@ public:
         return m_checker.CheckTemplateHash(hash);
     }
 
-    bool CheckCBVBatch(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
     {
-        return m_checker.CheckCBVBatch(sig, batch_key, execdata, serror);
+        return m_checker.CheckBatchSignature(sig, batch_key, execdata, serror);
     }
 
-    CBVRecord* GetCBVRecord() const override
+    BatchRecord* GetBatchRecord() const override
     {
-        return m_checker.GetCBVRecord();
+        return m_checker.GetBatchRecord();
     }
 
     bool CheckLockTime(const CScriptNum& nLockTime) const override

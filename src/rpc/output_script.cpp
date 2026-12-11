@@ -360,7 +360,7 @@ static RPCMethod compileladderpolicy()
         "Compile a Ladder Leaf policy (PROTOTYPE) into P2MR leaves, one per rung.\n"
         "The policy is put in disjunctive normal form: every alternative becomes one leaf.\n"
         "Fragments: or, and, thresh(k,...), pk(KEY[,scheme]), batch(KEY), older(n), after(n),\n"
-        "sha256(H), live(scheme), !live(scheme), template(H). KEY is hex or @alias.\n",
+        "sha256(H), void(scheme), template(H). KEY is hex or @alias.\n",
         {
             {"policy", RPCArg::Type::STR, RPCArg::Optional::NO, "The policy"},
             {"aliases", RPCArg::Type::OBJ_USER_KEYS, RPCArg::Optional::OMITTED, "Key aliases: name -> hex key",
@@ -386,7 +386,7 @@ static RPCMethod compileladderpolicy()
                     }},
             }},
         RPCExamples{
-            HelpExampleCli("compileladderpolicy", "\"or(and(live(secp256k1),pk(@a)),pk(@pq))\" '{\"a\":\"<32-byte key>\",\"pq\":\"<48-byte key>\"}'")
+            HelpExampleCli("compileladderpolicy", "\"or(and(void(secp256k1),pk(@a)),pk(@pq))\" '{\"a\":\"<32-byte key>\",\"pq\":\"<48-byte key>\"}'")
         },
         [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
         {

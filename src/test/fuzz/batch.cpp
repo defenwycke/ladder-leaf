@@ -2,12 +2,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-// OP_CBV fuzz targets.
+// batching fuzz targets.
 //
-// op_cbv_rule: CheckCBVTransaction against an independently written reference model.
-// op_cbv_script: P2MR leaves built from keys, batch keys, OP_CHECKSIG_PQ and stack opcodes, with
+// batch_rule: CheckBatchTransaction against an independently written reference model.
+// batch_script: P2MR leaves built from keys, batch keys, OP_CHECKSIG_PQ and stack opcodes, with
 //   fuzzed witness data. Checks no crash; deterministic results and records; nothing recorded
-//   without SCRIPT_VERIFY_CBV; anything valid with it is valid without it (soft fork); no
+//   without SCRIPT_VERIFY_BATCH; anything valid with it is valid without it (soft fork); no
 //   signature record from random bytes; only a <pubkey> OP_CHECKSIG_PQ leaf's single element may
 //   exceed 520 bytes.
 
@@ -34,60 +34,60 @@ uint256 SmallKey(FuzzedDataProvider& fdp)
     return k;
 }
 
-//! Reference model, written from the rule's statement rather than from CheckCBVTransaction:
+//! Reference model, written from the rule's statement rather than from CheckBatchTransaction:
 //! (1) a key id signed more than once anywhere is a duplicate; (2) walking inputs in order, each
 //! claim needs a signature by that key whose bitmap has the claiming input's bit.
-CBVResult Reference(const std::vector<CBVRecord>& records)
+BatchResult Reference(const std::vector<BatchRecord>& records)
 {
-    std::map<uint256, std::vector<const CBVRecord::Provide*>> sigs;
+    std::map<uint256, std::vector<const BatchRecord::Provide*>> sigs;
     for (const auto& r : records) {
         for (const auto& p : r.provides) sigs[p.key_id].push_back(&p);
     }
     for (const auto& [key, list] : sigs) {
-        if (list.size() > 1) return CBVResult::DUPLICATE_SIGNATURE;
+        if (list.size() > 1) return BatchResult::DUPLICATE_SIGNATURE;
     }
     for (size_t i = 0; i < records.size(); ++i) {
         for (const uint256& k : records[i].claims) {
             const auto it = sigs.find(k);
-            if (it == sigs.end()) return CBVResult::MISSING_SIGNATURE;
+            if (it == sigs.end()) return BatchResult::MISSING_SIGNATURE;
             const auto& bm = it->second.front()->authorised;
             const bool bit = i / 8 < bm.size() && ((bm[i / 8] >> (i % 8)) & 1);
-            if (!bit) return CBVResult::NOT_AUTHORISED;
+            if (!bit) return BatchResult::NOT_AUTHORISED;
         }
     }
-    return CBVResult::OK;
+    return BatchResult::OK;
 }
 
 } // namespace
 
-FUZZ_TARGET(op_cbv_rule)
+FUZZ_TARGET(batch_rule)
 {
     FuzzedDataProvider fdp{buffer.data(), buffer.size()};
-    std::vector<CBVRecord> records(fdp.ConsumeIntegralInRange<size_t>(0, 12));
+    std::vector<BatchRecord> records(fdp.ConsumeIntegralInRange<size_t>(0, 12));
     for (auto& r : records) {
         const size_t nc = fdp.ConsumeIntegralInRange<size_t>(0, 3), np = fdp.ConsumeIntegralInRange<size_t>(0, 2);
         for (size_t i = 0; i < nc; ++i) r.claims.push_back(SmallKey(fdp));
         for (size_t i = 0; i < np; ++i) {
-            CBVRecord::Provide p{SmallKey(fdp), fdp.ConsumeBytes<unsigned char>(fdp.ConsumeIntegralInRange<size_t>(0, 2))};
+            BatchRecord::Provide p{SmallKey(fdp), fdp.ConsumeBytes<unsigned char>(fdp.ConsumeIntegralInRange<size_t>(0, 2))};
             r.provides.push_back(std::move(p));
         }
     }
-    const CBVResult got = CheckCBVTransaction(records);
+    const BatchResult got = CheckBatchTransaction(records);
     assert(got == Reference(records));
     // Whether the transaction passes does not depend on the order inside each record.
     for (auto& r : records) {
         std::reverse(r.claims.begin(), r.claims.end());
         std::reverse(r.provides.begin(), r.provides.end());
     }
-    assert((CheckCBVTransaction(records) == CBVResult::OK) == (got == CBVResult::OK));
+    assert((CheckBatchTransaction(records) == BatchResult::OK) == (got == BatchResult::OK));
     // Monotonicity (soft-fork safety): adding a claim never turns a failing transaction valid.
-    if (got != CBVResult::OK && !records.empty()) {
+    if (got != BatchResult::OK && !records.empty()) {
         records[fdp.ConsumeIntegralInRange<size_t>(0, records.size() - 1)].claims.push_back(SmallKey(fdp));
-        assert(CheckCBVTransaction(records) != CBVResult::OK);
+        assert(CheckBatchTransaction(records) != BatchResult::OK);
     }
 }
 
-FUZZ_TARGET(op_cbv_script)
+FUZZ_TARGET(batch_script)
 {
     FuzzedDataProvider fdp{buffer.data(), buffer.size()};
 
@@ -98,7 +98,7 @@ FUZZ_TARGET(op_cbv_script)
     for (size_t i = 0; i < n_ops; ++i) {
         switch (fdp.ConsumeIntegralInRange<int>(0, 9)) {
         case 0: leaf << std::vector<unsigned char>(32, fdp.ConsumeIntegralInRange<uint8_t>(0, 2)); break;
-        case 1: { std::vector<unsigned char> bk(CBV_BATCH_KEY_SIZE, fdp.ConsumeIntegralInRange<uint8_t>(0, 2)); bk[0] = CBV_BATCH_KEY_TYPE; leaf << bk; break; }
+        case 1: { std::vector<unsigned char> bk(BATCH_KEY_SIZE, fdp.ConsumeIntegralInRange<uint8_t>(0, 2)); bk[0] = BATCH_KEY_TYPE; leaf << bk; break; }
         case 2: leaf << OP_CHECKSIG_PQ; break;
         case 3: leaf << OP_DROP; break;
         case 4: leaf << OP_DUP; break;
@@ -118,7 +118,7 @@ FUZZ_TARGET(op_cbv_script)
     for (size_t i = 0; i < n_wit; ++i) {
         const size_t size = fdp.PickValueInArray<size_t>({0, 1, 32, 600, 7856, 7888, 7889});
         std::vector<unsigned char> e(size, fdp.ConsumeIntegral<uint8_t>());
-        if (size == 1 && fdp.ConsumeBool()) e[0] = CBV_BATCHED;
+        if (size == 1 && fdp.ConsumeBool()) e[0] = BATCH_CLAIM;
         if (size == 7889 && fdp.ConsumeBool()) e[7888] = 0x01; // the only valid 1-input bitmap
         stack.push_back(std::move(e));
     }
@@ -137,34 +137,34 @@ FUZZ_TARGET(op_cbv_script)
     tx.vout.emplace_back(1000, CScript() << OP_TRUE);
     const std::vector<CTxOut> spent{CTxOut{2000, p2mr}};
 
-    const bool with_cbv = fdp.ConsumeBool();
+    const bool with_batch = fdp.ConsumeBool();
     script_verify_flags flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR};
     flags |= SCRIPT_VERIFY_PQSIG;
-    if (with_cbv) flags |= SCRIPT_VERIFY_CBV;
+    if (with_batch) flags |= SCRIPT_VERIFY_BATCH;
 
-    auto run = [&](std::vector<CBVRecord>& records_out, ScriptError& err) {
+    auto run = [&](std::vector<BatchRecord>& records_out, ScriptError& err) {
         PrecomputedTransactionData txdata;
         txdata.Init(tx, std::vector<CTxOut>{spent});
-        txdata.m_cbv_records.assign(1, CBVRecord{});
+        txdata.m_batch_records.assign(1, BatchRecord{});
         MutableTransactionSignatureChecker checker(&tx, 0, spent[0].nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
         const bool ok = VerifyScript(tx.vin[0].scriptSig, spent[0].scriptPubKey, &tx.vin[0].scriptWitness, flags, checker, &err);
-        records_out = txdata.m_cbv_records;
+        records_out = txdata.m_batch_records;
         return ok;
     };
-    std::vector<CBVRecord> r1, r2;
+    std::vector<BatchRecord> r1, r2;
     ScriptError e1, e2;
     const bool ok1 = run(r1, e1);
     const bool ok2 = run(r2, e2);
     assert(ok1 == ok2 && e1 == e2);
     assert(r1[0].claims == r2[0].claims && r1[0].provides.size() == r2[0].provides.size());
-    if (!with_cbv) {
-        // Without OP_CBV, batch keys are an unknown key type: nothing is ever recorded.
+    if (!with_batch) {
+        // Without batching, batch keys are an unknown key type: nothing is ever recorded.
         assert(r1[0].claims.empty() && r1[0].provides.empty());
     }
-    // Soft fork: whatever is valid with OP_CBV is valid without it.
-    if (with_cbv && ok1) {
-        flags &= ~script_verify_flags{SCRIPT_VERIFY_CBV};
-        std::vector<CBVRecord> r3;
+    // Soft fork: whatever is valid with batching is valid without it.
+    if (with_batch && ok1) {
+        flags &= ~script_verify_flags{SCRIPT_VERIFY_BATCH};
+        std::vector<BatchRecord> r3;
         ScriptError e3;
         assert(run(r3, e3));
     }

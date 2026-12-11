@@ -18,7 +18,7 @@
 /** Ladder Leaf: a P2MR leaf version whose leaf is a rung of typed conditions (PROTOTYPE).
  *
  *  leaf      = n (1 byte, 1..MAX_CONDITIONS) || condition * n
- *  condition = type (1 byte; bit 0x80 = inverted, SCHEME_LIVE only) || len (CompactSize) || payload
+ *  condition = type (1 byte) || len (CompactSize) || payload
  *  witness   = exactly one item per condition, in order (then the leaf, the control block and an
  *              optional annex, as for any P2MR script-path spend).
  *
@@ -28,7 +28,6 @@ namespace ladder {
 
 inline constexpr uint8_t LEAF_VERSION = 0xc6;
 inline constexpr size_t MAX_CONDITIONS = 16;
-inline constexpr uint8_t INVERTED = 0x80;
 
 enum Type : uint8_t {
     SIG = 0x01,         //!< scheme (1) || public key            witness: signature [|| hashtype]
@@ -36,7 +35,7 @@ enum Type : uint8_t {
     OLDER = 0x03,       //!< n (4, LE), relative timelock         witness: empty
     AFTER = 0x04,       //!< t (4, LE), absolute timelock         witness: empty
     SHA256 = 0x05,      //!< h (32)                               witness: 32-byte preimage
-    SCHEME_LIVE = 0x06, //!< scheme (1)                           witness: empty
+    SCHEME_VOID = 0x06, //!< scheme (1): void once a soft fork flags it   witness: empty
     // Reserved for later soft forks: layout frozen now, rung holds until activated.
     TEMPLATE = 0x10,    //!< BIP119 default template hash (32)    witness: empty
 };
@@ -61,12 +60,11 @@ std::optional<SchemeInfo> GetScheme(uint8_t scheme);
 
 struct Condition {
     uint8_t type;
-    bool inverted;
     std::span<const unsigned char> payload;
 };
 
 /** Parse a leaf. Returns nullopt if it is malformed (fail-closed: unknown types, wrong payload
- *  layouts, inversion of anything but SCHEME_LIVE, and trailing bytes all fail). */
+ *  layouts and trailing bytes all fail). */
 std::optional<std::vector<Condition>> ParseLeaf(std::span<const unsigned char> leaf);
 
 /** Execute a Ladder Leaf. `stack` holds the witness items (annex, leaf and control block removed).

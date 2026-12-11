@@ -5,14 +5,16 @@
 """Ladder Leaf (PROTOTYPE): randomised spends, in the spirit of feature_taproot.py.
 
 Each iteration draws a random policy (pk with Schnorr or SHRINCS keys, batch, sha256, older, after,
-live, !live, and/or/thresh), compiles it with compileladderpolicy, funds the output, and picks a rung.
+void, and/or/thresh), compiles it with compileladderpolicy, funds the output, and picks a rung.
 It builds that rung's witness from the leaf bytes alone, then:
   - applies random mutations (drop, add or swap a witness item, corrupt a signature or preimage,
     weaken a timelock, corrupt the control block, use another rung's leaf, change the leaf version)
     and requires each to be refused by the mempool and, in a block, by both nodes (node 0 checks
     scripts in parallel, node 1 inline);
-  - spends the correct witness, which must be accepted and mined, unless the rung holds an inverted
-    contact (nothing is retired here), which must be refused the same way.
+  - spends the correct witness, which must be accepted and mined.
+The first half of the cases is spent before secp256k1 is flagged, the rest after: then a rung with
+void(secp256k1) must be refused the same way, and every other rung must still spend (the flag only
+voids, it never opens or changes anything else).
 
 --iterations and --randomseed (the framework's) make runs reproducible.
 """
@@ -27,20 +29,19 @@ from test_framework.util import assert_equal
 from test_framework.wallet import MiniWallet
 from test_framework import shrincs as SH
 
-from feature_ladder_leaf import LEAF_VERSION, LadderLeafTest, ShrincsKey, all_tx_sighash, sha256
+from feature_ladder_leaf import LEAF_VERSION, LadderLeafTest, ShrincsKey, all_tx_sighash, ladder_leaf_hash, sha256
 
-SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_LIVE, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
-INVERTED = 0x80
+SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
 SECP256K1, SHRINCS = 0x01, 0x02
 MAX_OLDER = 4
 
 
 def parse_leaf(leaf):
-    """[(type, inverted, payload)] of a Ladder Leaf (lengths below 0xfd, as all of ours are)."""
+    """[(type, payload)] of a Ladder Leaf (lengths below 0xfd, as all of ours are)."""
     n, pos, out = leaf[0], 1, []
     for _ in range(n):
         t, ln = leaf[pos], leaf[pos + 1]
-        out.append((t & 0x7f, bool(t & INVERTED), leaf[pos + 2:pos + 2 + ln]))
+        out.append((t, leaf[pos + 2:pos + 2 + ln]))
         pos += 2 + ln
     assert pos == len(leaf)
     return out
@@ -62,12 +63,13 @@ class LadderRandomTest(LadderLeafTest):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
-        self.extra_args = [[], ["-par=1"]]
+        flag = "-vbparams=ladder_void_secp256k1:0:9999999999:0"
+        self.extra_args = [[flag], [flag, "-par=1"]]
 
     # ---------------------------------------------------------------- random policies
 
     def random_condition(self, rng):
-        kind = rng.choices(["pks", "pkq", "batch", "sha", "older", "after", "live", "notlive"], [5, 3, 1, 2, 2, 2, 2, 1])[0]
+        kind = rng.choices(["pks", "pkq", "batch", "sha", "older", "after", "void"], [5, 3, 1, 2, 2, 2, 3])[0]
         if kind == "pks":
             return f"pk(@s{rng.randrange(len(self.schnorr))})"
         if kind == "pkq":
@@ -80,7 +82,7 @@ class LadderRandomTest(LadderLeafTest):
             return f"older({rng.randint(1, MAX_OLDER)})"
         if kind == "after":
             return f"after({rng.randint(1, self.after_max)})"
-        return "live(secp256k1)" if kind == "live" else "!live(secp256k1)"
+        return rng.choice(["void(secp256k1)", "void(secp256k1)", "void(shrincs)"])
 
     def random_policy(self, rng, depth=0):
         if depth >= 3 or rng.random() < 0.35:
@@ -101,22 +103,22 @@ class LadderRandomTest(LadderLeafTest):
 
     def build_spend(self, coin, r, locktime=None, sequence=None):
         conds = parse_leaf(coin.leaves[r])
-        older = max([int.from_bytes(p, 'little') for t, _, p in conds if t == OLDER], default=0)
-        after = max([int.from_bytes(p, 'little') for t, _, p in conds if t == AFTER], default=0)
+        older = max([int.from_bytes(p, 'little') for t, p in conds if t == OLDER], default=0)
+        after = max([int.from_bytes(p, 'little') for t, p in conds if t == AFTER], default=0)
         tx = self.new_tx([coin])
         tx.vin[0].nSequence = sequence if sequence is not None else (older if older else 0xfffffffd)
         tx.nLockTime = locktime if locktime is not None else after
         msg = TaprootSignatureHash(tx, [coin.txout], hash_type=0, input_index=0, scriptpath=True, leaf_script=coin.leaves[r],
                                    codeseparator_pos=0xFFFFFFFF, leaf_ver=LEAF_VERSION)
         items = []
-        for t, inv, p in conds:
+        for t, p in conds:
             if t == SIG and p[0] == SECP256K1:
                 items.append(sign_schnorr(self.schnorr_by_pk[p[1:]], msg))
             elif t == SIG:
                 items.append(self.pq_by_pk[p[1:]].sign(msg))
             elif t == BATCH:
                 key = self.pq_by_id[p[1:]]
-                items.append(key.pk + key.sign(all_tx_sighash(tx, [coin.txout], 0, b'\x01')) + b'\x01')
+                items.append(key.pk + key.sign(all_tx_sighash(tx, [coin.txout], 0, b'\x01', [ladder_leaf_hash(coin.leaves[r])])) + b'\x01')
             elif t == SHA256:
                 items.append(self.preimage_by_hash[p])
             else:
@@ -133,7 +135,7 @@ class LadderRandomTest(LadderLeafTest):
         stack_len = len(conds)
         tx = base(); tx.wit.vtxinwit[0].scriptWitness.stack.pop(rng.randrange(stack_len)); out.append(("drop item", tx))
         tx = base(); tx.wit.vtxinwit[0].scriptWitness.stack.insert(rng.randrange(stack_len + 1), b''); out.append(("extra item", tx))
-        sigs = [i for i, (t, _, _) in enumerate(conds) if t in (SIG, BATCH)]
+        sigs = [i for i, (t, _) in enumerate(conds) if t in (SIG, BATCH)]
         if sigs:
             i = rng.choice(sigs)
             tx = base()
@@ -142,13 +144,13 @@ class LadderRandomTest(LadderLeafTest):
             item[j] ^= 1 << rng.randrange(8)
             tx.wit.vtxinwit[0].scriptWitness.stack[i] = bytes(item)
             out.append(("corrupt signature", tx))
-        hashes = [i for i, (t, _, _) in enumerate(conds) if t == SHA256]
+        hashes = [i for i, (t, _) in enumerate(conds) if t == SHA256]
         if hashes:
             tx = base(); tx.wit.vtxinwit[0].scriptWitness.stack[rng.choice(hashes)] = b'wrong preimage'; out.append(("wrong preimage", tx))
-        olders = [int.from_bytes(p, 'little') for t, _, p in conds if t == OLDER]
+        olders = [int.from_bytes(p, 'little') for t, p in conds if t == OLDER]
         if olders:
             out.append(("sequence below older", self.build_spend(coin, r, sequence=max(olders) - 1)[0]))
-        afters = [int.from_bytes(p, 'little') for t, _, p in conds if t == AFTER]
+        afters = [int.from_bytes(p, 'little') for t, p in conds if t == AFTER]
         if afters:
             out.append(("locktime below after", self.build_spend(coin, r, locktime=max(afters) - 1)[0]))
         tx = base(); c = bytearray(tx.wit.vtxinwit[0].scriptWitness.stack[-1])
@@ -167,6 +169,12 @@ class LadderRandomTest(LadderLeafTest):
             a, b = rng.choice(distinct)
             tx = base(); s = tx.wit.vtxinwit[0].scriptWitness.stack; s[a], s[b] = s[b], s[a]; out.append(("swap items", tx))
         return out
+
+    def flag_secp256k1(self):
+        node = self.nodes[0]
+        while node.getdeploymentinfo()['deployments']['ladder_void_secp256k1']['bip9']['status_next'] != "active":
+            self.generate(node, 1)
+        self.log.info(f"  secp256k1 flagged from height {node.getblockcount() + 1}")
 
     def must_fail(self, label, tx):
         res = self.nodes[0].testmempoolaccept([tx.serialize().hex()])[0]
@@ -203,8 +211,11 @@ class LadderRandomTest(LadderLeafTest):
         self.fund(cases)
         self.generate(node, MAX_OLDER)  # every older() can now be met
 
-        stats = {"valid": 0, "inverted refused": 0, "mutations refused": 0}
+        stats = {"valid": 0, "void refused": 0, "mutations refused": 0}
+        half = len(cases) // 2
         for n, coin in enumerate(cases):
+            if n == half:
+                self.flag_secp256k1()
             self.cur = coin
             r = rng.randrange(len(coin.leaves))
             self.log.debug(f"case {n}: {coin.policy}, rung {r}")
@@ -212,9 +223,9 @@ class LadderRandomTest(LadderLeafTest):
             for label, bad in self.mutations(rng, coin, r, conds):  # signs once more, plus timelock variants
                 self.must_fail(label, bad)
                 stats["mutations refused"] += 1
-            if any(t == SCHEME_LIVE and inv for t, inv, _ in conds):
-                self.must_fail("inverted contact before retirement", tx)
-                stats["inverted refused"] += 1
+            if n >= half and any(t == SCHEME_VOID and p == bytes([SECP256K1]) for t, p in conds):
+                self.must_fail("void rung after the flag", tx)
+                stats["void refused"] += 1
             else:
                 self.accept(tx)
                 stats["valid"] += 1

@@ -2,7 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://opensource.org/license/mit/.
 
-// OP_CBV benchmarks: BIP340 verification (the baseline the SHRINCS weights in bench/shrincs.cpp are
+// batching benchmarks: BIP340 verification (the baseline the SHRINCS weights in bench/shrincs.cpp are
 // scaled from), full script verification of a P2MR anchor input and of a batched input, and the
 // transaction-level rule.
 
@@ -40,14 +40,14 @@ struct PQFixture {
 
 //! A P2MR spend of `n` coins with the leaf <batch key> OP_CHECKSIG_PQ (plus a blinding sibling)
 //! under one key; input 0 carries K's whole-transaction signature, the others are batched.
-struct CBVSpend {
+struct BatchSpend {
     CMutableTransaction tx;
     std::vector<CTxOut> spent;
     CScript leaf;
-    explicit CBVSpend(const PQFixture& key, size_t n)
+    explicit BatchSpend(const PQFixture& key, size_t n)
     {
-        const uint256 id{CBVKeyId(key.pk)};
-        valtype bk{CBV_BATCH_KEY_TYPE};
+        const uint256 id{BatchKeyId(key.pk)};
+        valtype bk{BATCH_KEY_TYPE};
         bk.insert(bk.end(), id.begin(), id.end());
         leaf = CScript() << bk << OP_CHECKSIG_PQ;
         const uint256 hl = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, leaf);
@@ -59,6 +59,12 @@ struct CBVSpend {
             spent.emplace_back(100'000, spk);
         }
         tx.vout.emplace_back(100'000 * n - 1000, CScript() << OP_TRUE);
+        valtype control{static_cast<unsigned char>(TAPROOT_LEAF_TAPSCRIPT | 1)};
+        control.insert(control.end(), blind.begin(), blind.end());
+        // The signature commits to the revealed leaves: set them first, then sign.
+        for (size_t i = 0; i < n; ++i) {
+            tx.vin[i].scriptWitness.stack = {valtype{BATCH_CLAIM}, valtype(leaf.begin(), leaf.end()), control};
+        }
         PrecomputedTransactionData d;
         d.Init(tx, std::vector<CTxOut>{spent}, /*force=*/true);
         valtype bitmap((n + 7) / 8, 0);
@@ -67,18 +73,14 @@ struct CBVSpend {
         const valtype s{key.Sign(SignatureHashAllTx(tx, d, 0, bitmap))};
         sig.insert(sig.end(), s.begin(), s.end());
         sig.insert(sig.end(), bitmap.begin(), bitmap.end());
-        valtype control{static_cast<unsigned char>(TAPROOT_LEAF_TAPSCRIPT | 1)};
-        control.insert(control.end(), blind.begin(), blind.end());
-        for (size_t i = 0; i < n; ++i) {
-            tx.vin[i].scriptWitness.stack = {i == 0 ? sig : valtype{CBV_BATCHED}, valtype(leaf.begin(), leaf.end()), control};
-        }
+        tx.vin[0].scriptWitness.stack[0] = sig;
     }
 };
 
-constexpr script_verify_flags FLAGS{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_CBV};
+constexpr script_verify_flags FLAGS{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_BATCH};
 
-//! Verify one input's script of a CBVSpend, as a script check thread would.
-bool VerifyInput(const CBVSpend& s, PrecomputedTransactionData& txdata, unsigned int in)
+//! Verify one input's script of a BatchSpend, as a script check thread would.
+bool VerifyInput(const BatchSpend& s, PrecomputedTransactionData& txdata, unsigned int in)
 {
     MutableTransactionSignatureChecker checker(&s.tx, in, s.spent[in].nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
     return VerifyScript(s.tx.vin[in].scriptSig, s.spent[in].scriptPubKey, &s.tx.vin[in].scriptWitness, FLAGS, checker, nullptr);
@@ -98,32 +100,32 @@ static void SchnorrVerifyBIP340(benchmark::Bench& bench)
     bench.run([&] { assert(pk.VerifySchnorr(msg, sig)); });
 }
 
-static void VerifyScriptP2MR_CBVAnchor(benchmark::Bench& bench)
+static void VerifyScriptP2MR_BatchAnchor(benchmark::Bench& bench)
 {
     const PQFixture key;
-    const CBVSpend s{key, 2};
+    const BatchSpend s{key, 2};
     PrecomputedTransactionData txdata;
     txdata.Init(s.tx, std::vector<CTxOut>{s.spent});
-    txdata.m_cbv_records.assign(s.tx.vin.size(), CBVRecord{});
+    txdata.m_batch_records.assign(s.tx.vin.size(), BatchRecord{});
     bench.run([&] {
-        txdata.m_cbv_records[0] = CBVRecord{};
+        txdata.m_batch_records[0] = BatchRecord{};
         assert(VerifyInput(s, txdata, 0));
     });
 }
 
-static void VerifyScriptP2MR_CBVAnchorCached(benchmark::Bench& bench)
+static void VerifyScriptP2MR_BatchAnchorCached(benchmark::Bench& bench)
 {
     // The anchor input again, through the signature cache, after the first check stored it
     // (what mempool acceptance's second, consensus-flags pass and block validation see).
     const PQFixture key;
-    const CBVSpend s{key, 2};
+    const BatchSpend s{key, 2};
     PrecomputedTransactionData txdata;
     txdata.Init(s.tx, std::vector<CTxOut>{s.spent});
-    txdata.m_cbv_records.assign(s.tx.vin.size(), CBVRecord{});
+    txdata.m_batch_records.assign(s.tx.vin.size(), BatchRecord{});
     SignatureCache cache{DEFAULT_SIGNATURE_CACHE_BYTES};
     const CTransaction tx{s.tx};
     auto check = [&](bool store) {
-        txdata.m_cbv_records[0] = CBVRecord{};
+        txdata.m_batch_records[0] = BatchRecord{};
         CachingTransactionSignatureChecker checker(&tx, 0, s.spent[0].nValue, store, cache, txdata);
         return VerifyScript(tx.vin[0].scriptSig, s.spent[0].scriptPubKey, &tx.vin[0].scriptWitness, FLAGS, checker, nullptr);
     };
@@ -131,37 +133,37 @@ static void VerifyScriptP2MR_CBVAnchorCached(benchmark::Bench& bench)
     bench.run([&] { assert(check(/*store=*/true)); });
 }
 
-static void VerifyScriptP2MR_CBVBatched(benchmark::Bench& bench)
+static void VerifyScriptP2MR_BatchBatched(benchmark::Bench& bench)
 {
     const PQFixture key;
-    const CBVSpend s{key, 2};
+    const BatchSpend s{key, 2};
     PrecomputedTransactionData txdata;
     txdata.Init(s.tx, std::vector<CTxOut>{s.spent});
-    txdata.m_cbv_records.assign(s.tx.vin.size(), CBVRecord{});
+    txdata.m_batch_records.assign(s.tx.vin.size(), BatchRecord{});
     bench.run([&] {
-        txdata.m_cbv_records[1] = CBVRecord{};
+        txdata.m_batch_records[1] = BatchRecord{};
         assert(VerifyInput(s, txdata, 1));
     });
 }
 
-static void CheckCBVTransaction1000Inputs(benchmark::Bench& bench)
+static void CheckBatchTransaction1000Inputs(benchmark::Bench& bench)
 {
     // 1000 inputs, ten keys, each signed once and claimed by 99 inputs it authorises.
-    std::vector<CBVRecord> records(1000);
+    std::vector<BatchRecord> records(1000);
     const std::vector<unsigned char> all(125, 0xff);
     for (size_t i = 0; i < records.size(); ++i) {
         uint256 k;
         std::fill(k.begin(), k.end(), static_cast<unsigned char>(i / 100));
         if (i % 100 == 0) records[i].provides.push_back({k, all}); else records[i].claims.push_back(k);
     }
-    bench.run([&] { assert(CheckCBVTransaction(records) == CBVResult::OK); });
+    bench.run([&] { assert(CheckBatchTransaction(records) == BatchResult::OK); });
 }
 
-static void CheckCBVTransactionManyClaims(benchmark::Bench& bench)
+static void CheckBatchTransactionManyClaims(benchmark::Bench& bench)
 {
     // Rule cost with many records: 250 signed keys, 100,000 claims spread over them (far more than
     // validation weight allows in practice).
-    std::vector<CBVRecord> records(251);
+    std::vector<BatchRecord> records(251);
     const std::vector<unsigned char> all(32, 0xff);
     for (size_t i = 0; i < 250; ++i) {
         uint256 k;
@@ -170,12 +172,12 @@ static void CheckCBVTransactionManyClaims(benchmark::Bench& bench)
         records[i].provides.push_back({k, all});
         for (size_t j = 0; j < 400; ++j) records[250].claims.push_back(k);
     }
-    bench.run([&] { assert(CheckCBVTransaction(records) == CBVResult::OK); });
+    bench.run([&] { assert(CheckBatchTransaction(records) == BatchResult::OK); });
 }
 
 BENCHMARK(SchnorrVerifyBIP340);
-BENCHMARK(VerifyScriptP2MR_CBVAnchor);
-BENCHMARK(VerifyScriptP2MR_CBVAnchorCached);
-BENCHMARK(VerifyScriptP2MR_CBVBatched);
-BENCHMARK(CheckCBVTransaction1000Inputs);
-BENCHMARK(CheckCBVTransactionManyClaims);
+BENCHMARK(VerifyScriptP2MR_BatchAnchor);
+BENCHMARK(VerifyScriptP2MR_BatchAnchorCached);
+BENCHMARK(VerifyScriptP2MR_BatchBatched);
+BENCHMARK(CheckBatchTransaction1000Inputs);
+BENCHMARK(CheckBatchTransactionManyClaims);

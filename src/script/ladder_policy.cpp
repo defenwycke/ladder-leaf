@@ -59,9 +59,9 @@ void PushCompactSize(Bytes& out, uint64_t n)
     }
 }
 
-Bytes Encode(uint8_t type, bool inverted, const Bytes& payload)
+Bytes Encode(uint8_t type, const Bytes& payload)
 {
-    Bytes c{uint8_t(type | (inverted ? INVERTED : 0))};
+    Bytes c{type};
     PushCompactSize(c, payload.size());
     c.insert(c.end(), payload.begin(), payload.end());
     return c;
@@ -77,7 +77,16 @@ class Parser
 public:
     std::string error;
 
+    bool allow_reserved{false};
+
     Parser(std::string_view s, const std::map<std::string, Bytes>& aliases) : m_s{s}, m_aliases{aliases} {}
+
+    bool ReservedOK(const std::string& what)
+    {
+        if (allow_reserved) return true;
+        error = what + " is reserved: until a soft fork activates it, an output using it can be spent by anyone";
+        return false;
+    }
 
     void SkipSpace()
     {
@@ -147,12 +156,8 @@ public:
     }
 
     /** One condition, as a single-rung DNF. */
-    std::optional<Dnf> Condition(const std::string& name, bool inverted)
+    std::optional<Dnf> Condition(const std::string& name)
     {
-        if (inverted && name != "live") {
-            error = "only live(...) can be inverted";
-            return std::nullopt;
-        }
         Bytes payload;
         uint8_t type;
         if (name == "pk" || name == "batch") {
@@ -177,6 +182,7 @@ public:
                     error = strprintf("pk(): a %u-byte key does not fit scheme %s", key->size(), scheme ? SchemeName(*scheme) : "(none)");
                     return std::nullopt;
                 }
+                if (info->reserved && !ReservedOK("scheme " + std::string{SchemeName(*scheme)})) return std::nullopt;
                 type = SIG;
                 payload.push_back(*scheme);
                 payload.insert(payload.end(), key->begin(), key->end());
@@ -205,28 +211,28 @@ public:
         } else if (name == "sha256" || name == "template") {
             auto h{Hash32(Word())};
             if (!h) return std::nullopt;
+            if (name == "template" && !ReservedOK("template()")) return std::nullopt;
             type = name == "sha256" ? SHA256 : TEMPLATE;
             payload = *h;
-        } else if (name == "live") {
+        } else if (name == "void") {
             const std::string sname{Word()};
             const auto scheme{SchemeByName(sname)};
             if (!scheme) {
                 error = "unknown scheme '" + sname + "'";
                 return std::nullopt;
             }
-            type = SCHEME_LIVE;
+            type = SCHEME_VOID;
             payload.push_back(*scheme);
         } else {
             error = "unknown fragment '" + name + "'";
             return std::nullopt;
         }
         if (!Expect(')')) return std::nullopt;
-        return Dnf{Rung{Encode(type, inverted, payload)}};
+        return Dnf{Rung{Encode(type, payload)}};
     }
 
     std::optional<Dnf> Policy()
     {
-        const bool inverted{Eat('!')};
         const std::string name{Word()};
         if (name.empty()) {
             error = strprintf("expected a fragment at position %u", m_pos);
@@ -234,10 +240,6 @@ public:
         }
         if (!Expect('(')) return std::nullopt;
         if (name == "or" || name == "and" || name == "thresh") {
-            if (inverted) {
-                error = "only live(...) can be inverted";
-                return std::nullopt;
-            }
             std::optional<uint32_t> k;
             if (name == "thresh") {
                 k = Number(Word(), 1, 0xffff);
@@ -262,7 +264,7 @@ public:
             }
             return Thresh(*k, subs);
         }
-        return Condition(name, inverted);
+        return Condition(name);
     }
 
     std::optional<Dnf> Or(std::vector<Dnf>& subs)
@@ -351,9 +353,10 @@ std::string Hex(std::span<const unsigned char> b, const std::map<std::string, st
 } // namespace
 
 std::optional<CompiledPolicy> CompilePolicy(std::string_view policy, const std::map<std::string, std::vector<unsigned char>>& aliases,
-                                            std::string& error)
+                                            std::string& error, bool allow_reserved)
 {
     Parser p{policy, aliases};
+    p.allow_reserved = allow_reserved;
     auto dnf{p.Policy()};
     if (dnf && !p.AtEnd()) {
         p.error = "trailing characters after the policy";
@@ -417,7 +420,7 @@ std::string Decompile(std::span<const std::vector<unsigned char>> leaves, const 
             }
             case SHA256: parts.push_back("sha256(" + HexStr(pl) + ")"); break;
             case TEMPLATE: parts.push_back("template(" + HexStr(pl) + ")"); break;
-            case SCHEME_LIVE: parts.push_back(std::string{c.inverted ? "!" : ""} + "live(" + std::string{SchemeName(pl[0])} + ")"); break;
+            case SCHEME_VOID: parts.push_back("void(" + std::string{SchemeName(pl[0])} + ")"); break;
             default: return {};
             }
         }

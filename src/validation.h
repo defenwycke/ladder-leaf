@@ -1424,7 +1424,8 @@ bool IsBIP30Unspendable(const uint256& block_hash, int block_height);
 // Returns the script flags which should be checked for a given block
 script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const ChainstateManager& chainman);
 
-/** Ladder Leaf prototype: the Ladder rule flags (retirement, reserved conditions) for the block after pindexPrev. */
-script_verify_flags LadderFlagsAfter(const CBlockIndex* pindexPrev, const ChainstateManager& chainman);
+/** Ladder Leaf prototype: the Ladder rule flags (flagged schemes, reserved conditions) for the block after pindexPrev
+ *  (all = true: every Ladder deployment flag, active or not). */
+script_verify_flags LadderFlagsAfter(const CBlockIndex* pindexPrev, const ChainstateManager& chainman, bool all = false);
 
 #endif // BITCOIN_VALIDATION_H

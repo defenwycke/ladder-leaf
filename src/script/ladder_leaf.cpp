@@ -63,7 +63,7 @@ bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
     case SHA256:
     case TEMPLATE:
         return p.size() == 32;
-    case SCHEME_LIVE:
+    case SCHEME_VOID:
         return p.size() == 1 && GetScheme(p[0]).has_value();
     default:
         return false;
@@ -78,8 +78,9 @@ bool Inactive(const Condition& c, script_verify_flags flags)
         return !(flags & SCRIPT_VERIFY_LADDER_TEMPLATE);
     case SIG:
     case BATCH:
-    case SCHEME_LIVE:
         return GetScheme(c.payload[0])->reserved;
+    // SCHEME_VOID is a restriction, never a slot: on a scheme with no flag yet (reserved or not)
+    // it simply holds, so it cannot open a rung.
     default:
         return false;
     }
@@ -93,14 +94,14 @@ bool WitnessItemSizeOK(const Condition& c, size_t size)
         return size >= 1 && size <= GetScheme(c.payload[0])->max_sig_size;
     case BATCH: {
         const auto s{GetScheme(c.payload[0])};
-        // A claim (1 byte), or K || signature || bitmap (at most 3,072 bytes, as for OP_CBV).
+        // A claim (1 byte), or K || signature || bitmap (at most 3,072 bytes, as for batching).
         return size == 1 || size <= s->key_size + s->max_sig_size + 3072;
     }
     case SHA256:
         return size == 32;
     case OLDER:
     case AFTER:
-    case SCHEME_LIVE:
+    case SCHEME_VOID:
     case TEMPLATE:
         return size == 0;
     default:
@@ -108,9 +109,17 @@ bool WitnessItemSizeOK(const Condition& c, size_t size)
     }
 }
 
-bool SchemeRetired(uint8_t scheme, script_verify_flags flags)
+bool SchemeFlagged(uint8_t scheme, script_verify_flags flags)
 {
-    return scheme == SECP256K1 && (flags & SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1);
+    switch (scheme) {
+    case SECP256K1: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SECP256K1);
+    case SHRINCS: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SHRINCS);
+    case SLH_DSA_128S: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S);
+    case ML_DSA_44: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44);
+    case FALCON_512: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_FALCON_512);
+    case P521: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_P521);
+    default: return false;
+    }
 }
 
 bool Charge(ScriptExecutionData& execdata, int64_t weight, ScriptError* serror)
@@ -149,10 +158,9 @@ std::optional<std::vector<Condition>> ParseLeaf(std::span<const unsigned char> l
         leaf = leaf.subspan(1);
         const auto len{ReadLength(leaf)};
         if (!len || *len > leaf.size()) return std::nullopt;
-        Condition c{uint8_t(type_byte & ~INVERTED), (type_byte & INVERTED) != 0, leaf.first(*len)};
+        Condition c{type_byte, leaf.first(*len)};
         leaf = leaf.subspan(*len);
         if (!PayloadOK(c.type, c.payload)) return std::nullopt;
-        if (c.inverted && c.type != SCHEME_LIVE) return std::nullopt;
         out.push_back(c);
     }
     if (!leaf.empty()) return std::nullopt;
@@ -183,7 +191,7 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
     execdata.m_codeseparator_pos_init = true;
     execdata.m_validation_weight_left = witness_size + VALIDATION_WEIGHT_OFFSET;
     execdata.m_validation_weight_left_init = true;
-    execdata.m_cbv_context = CBV_CONTEXT_P2MR_LADDER;
+    execdata.m_batch_context = BATCH_CONTEXT_P2MR_LADDER;
 
     for (size_t i = 0; i < conditions->size(); ++i) {
         const Condition& c{(*conditions)[i]};
@@ -201,12 +209,12 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             break;
         }
         case BATCH: {
-            // OP_CBV's rule, bound to the Ladder context. A full signature is charged like SIG.
+            // The batch rule, bound to the Ladder context. A full signature is charged like SIG.
             if (item.size() > shrincs::PUBKEY_SIZE && !Charge(execdata, ShrincsWeight(item[shrincs::PUBKEY_SIZE]), serror)) return false;
-            std::array<unsigned char, CBV_BATCH_KEY_SIZE> batch_key;
-            batch_key[0] = CBV_BATCH_KEY_TYPE; // only active batch scheme
+            std::array<unsigned char, BATCH_KEY_SIZE> batch_key;
+            batch_key[0] = BATCH_KEY_TYPE; // only active batch scheme
             std::copy(c.payload.begin() + 1, c.payload.end(), batch_key.begin() + 1);
-            if (!checker.CheckCBVBatch(item, batch_key, execdata, serror)) return false;
+            if (!checker.CheckBatchSignature(item, batch_key, execdata, serror)) return false;
             break;
         }
         case OLDER: {
@@ -226,9 +234,10 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             if (!std::equal(c.payload.begin(), c.payload.end(), h)) return Fail(serror, SCRIPT_ERR_LADDER_UNSATISFIED);
             break;
         }
-        case SCHEME_LIVE: {
-            const bool live{!SchemeRetired(c.payload[0], flags)};
-            if (live == c.inverted) return Fail(serror, SCRIPT_ERR_LADDER_SCHEME_RETIRED);
+        case SCHEME_VOID: {
+            // The rung is void once a soft fork has flagged the scheme. Flagging can only void
+            // rungs, never open one, so every flag is a soft fork and can be added when needed.
+            if (SchemeFlagged(c.payload[0], flags)) return Fail(serror, SCRIPT_ERR_LADDER_VOID);
             break;
         }
         case TEMPLATE: {

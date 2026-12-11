@@ -88,17 +88,17 @@ typedef enum ScriptError_t
     SCRIPT_ERR_PQ_SIG_SIZE,
     SCRIPT_ERR_PQ_SIG,
 
-    /* OP_CBV */
-    SCRIPT_ERR_CBV_NO_CONTEXT,
-    SCRIPT_ERR_CBV_TEMPLATE,
-    SCRIPT_ERR_CBV_BITMAP,
+    /* batching */
+    SCRIPT_ERR_BATCH_NO_CONTEXT,
+    SCRIPT_ERR_BATCH_TEMPLATE,
+    SCRIPT_ERR_BATCH_BITMAP,
 
     /* Ladder Leaf */
     SCRIPT_ERR_LADDER_MALFORMED,       // leaf encoding or a payload layout is wrong
     SCRIPT_ERR_LADDER_WITNESS_COUNT,   // not exactly one witness item per condition
     SCRIPT_ERR_LADDER_WITNESS_ITEM,    // a witness item has the wrong size for its condition
     SCRIPT_ERR_LADDER_UNSATISFIED,     // a condition does not hold
-    SCRIPT_ERR_LADDER_SCHEME_RETIRED,  // SCHEME_LIVE on a retired scheme (or inverted, on a live one)
+    SCRIPT_ERR_LADDER_VOID,  // void(scheme) on a flagged scheme
     SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED, // policy: a reserved condition or scheme that is not active yet
 
     /* Constant scriptCode */

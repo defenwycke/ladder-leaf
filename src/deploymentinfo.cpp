@@ -14,7 +14,15 @@ const std::array<VBDeploymentInfo,Consensus::MAX_VERSION_BITS_DEPLOYMENTS> Versi
         .gbt_optional_rule = true,
     },
     VBDeploymentInfo{
-        .name = "ladder_retire_secp256k1",
+        .name = "ladder_void_secp256k1",
+        .gbt_optional_rule = true,
+    },
+    VBDeploymentInfo{
+        .name = "ladder_void_shrincs",
+        .gbt_optional_rule = true,
+    },
+    VBDeploymentInfo{
+        .name = "ladder_void_p521",
         .gbt_optional_rule = true,
     },
     VBDeploymentInfo{

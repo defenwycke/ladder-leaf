@@ -2,7 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-// Ladder Leaf (PROTOTYPE): parsing, each condition, the SCHEME_LIVE contact under the retirement
+// Ladder Leaf (PROTOTYPE): parsing, each condition, the void(scheme) contact under the scheme's
 // flag, reserved conditions before and after activation. SHRINCS and batch spends are covered by
 // the functional test (feature_ladder_leaf.py), which signs with the BIP SHRINCS reference.
 
@@ -118,9 +118,9 @@ BOOST_AUTO_TEST_CASE(parse_is_fail_closed)
     BOOST_CHECK(!ladder::ParseLeaf(Leaf(std::vector<valtype>(17, Cond(ladder::SHA256, h)))));       // too many
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SHA256, valtype(31, 7))})));                 // wrong layout
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(0x7f, h)})));                                        // unknown type
-    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SHA256 | ladder::INVERTED, h)})));           // inversion
-    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_LIVE | ladder::INVERTED, {ladder::SECP256K1})})));
-    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_LIVE, {0x7f})})));                    // unknown scheme
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SHA256 | 0x80, h)})));                       // no inverted forms
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_VOID | 0x80, {ladder::SECP256K1})})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_VOID, {0x7f})})));                    // unknown scheme
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SIG, WithScheme(ladder::SHRINCS, valtype(32)))}))); // key size
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::SECP256K1, valtype(32)))}))); // no secp batch
     auto trailing{Leaf({Cond(ladder::SHA256, h)})};
@@ -161,19 +161,27 @@ BOOST_AUTO_TEST_CASE(schnorr_sig_hash_and_timelocks)
     CHECK_ERR(before.Run({preimage, sig_before, {}, {}}), SCRIPT_ERR_UNSATISFIED_LOCKTIME);
 }
 
-BOOST_AUTO_TEST_CASE(scheme_live_contact)
+BOOST_AUTO_TEST_CASE(void_contact)
 {
-    const valtype live{Leaf({Cond(ladder::SCHEME_LIVE, {ladder::SECP256K1})})};
-    const valtype after_break{Leaf({Cond(ladder::SCHEME_LIVE | ladder::INVERTED, {ladder::SECP256K1})})};
-    const auto retired{BASE | SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1};
-    // Normally closed: holds until secp256k1 is retired.
-    CHECK_ERR(Spend{live}.Run({{}}), SCRIPT_ERR_OK);
-    CHECK_ERR(Spend{live}.Run({{}}, retired), SCRIPT_ERR_LADDER_SCHEME_RETIRED);
-    // Inverted: holds only after.
-    CHECK_ERR(Spend{after_break}.Run({{}}), SCRIPT_ERR_LADDER_SCHEME_RETIRED);
-    CHECK_ERR(Spend{after_break}.Run({{}}, retired), SCRIPT_ERR_OK);
-    // A scheme with no retirement flag stays live.
-    CHECK_ERR(Spend{Leaf({Cond(ladder::SCHEME_LIVE, {ladder::SHRINCS})})}.Run({{}}, retired), SCRIPT_ERR_OK);
+    const valtype rung{Leaf({Cond(ladder::SCHEME_VOID, {ladder::SECP256K1})})};
+    const auto flagged{BASE | SCRIPT_VERIFY_LADDER_VOID_SECP256K1};
+    // Holds until secp256k1 is flagged, then the rung is void.
+    CHECK_ERR(Spend{rung}.Run({{}}), SCRIPT_ERR_OK);
+    CHECK_ERR(Spend{rung}.Run({{}}, flagged), SCRIPT_ERR_LADDER_VOID);
+    // Every scheme has its own flag, and a flag voids only its own scheme's contact.
+    const std::pair<uint8_t, script_verify_flags> flags[]{
+        {ladder::SECP256K1, SCRIPT_VERIFY_LADDER_VOID_SECP256K1}, {ladder::SHRINCS, SCRIPT_VERIFY_LADDER_VOID_SHRINCS},
+        {ladder::SLH_DSA_128S, SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S}, {ladder::ML_DSA_44, SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44},
+        {ladder::FALCON_512, SCRIPT_VERIFY_LADDER_VOID_FALCON_512}, {ladder::P521, SCRIPT_VERIFY_LADDER_VOID_P521},
+    };
+    for (const auto& [scheme, flag] : flags) {
+        const valtype contact{Leaf({Cond(ladder::SCHEME_VOID, {scheme})})};
+        CHECK_ERR(Spend{contact}.Run({{}}), SCRIPT_ERR_OK);
+        CHECK_ERR(Spend{contact}.Run({{}}, BASE | flag), SCRIPT_ERR_LADDER_VOID);
+        for (const auto& [other, other_flag] : flags) {
+            if (other != scheme) CHECK_ERR(Spend{contact}.Run({{}}, BASE | other_flag), SCRIPT_ERR_OK);
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(reserved_conditions_are_soft_fork_slots)

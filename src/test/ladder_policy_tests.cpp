@@ -24,10 +24,10 @@ const Aliases ALIASES{
     {"a", Key(0xaa, 32)}, {"b", Key(0xbb, 32)}, {"c", Key(0xcc, 32)}, {"pq", Key(0x11, 48)}, {"heir", Key(0x22, 48)},
 };
 
-ladder::CompiledPolicy Compile(const std::string& policy, const Aliases& aliases = ALIASES)
+ladder::CompiledPolicy Compile(const std::string& policy, const Aliases& aliases = ALIASES, bool allow_reserved = false)
 {
     std::string error;
-    auto c{ladder::CompilePolicy(policy, aliases, error)};
+    auto c{ladder::CompilePolicy(policy, aliases, error, allow_reserved)};
     BOOST_REQUIRE_MESSAGE(c, policy + ": " + error);
     return *c;
 }
@@ -52,9 +52,8 @@ BOOST_FIXTURE_TEST_SUITE(ladder_policy_tests, BasicTestingSetup)
 
 BOOST_AUTO_TEST_CASE(rungs_and_round_trip)
 {
-    // The design-sheet output: everyday Schnorr while secp256k1 is live, a PQ key, a rescue key
-    // that wakes only after retirement, and a hybrid.
-    const std::string policy{"or(and(live(secp256k1),pk(@a)),pk(@pq),and(!live(secp256k1),pk(@heir)),and(pk(@a),pk(@pq)))"};
+    // Everyday Schnorr until secp256k1 is flagged, two PQ keys and a hybrid.
+    const std::string policy{"or(and(void(secp256k1),pk(@a)),pk(@pq),pk(@heir),and(pk(@a),pk(@pq)))"};
     const auto c{Compile(policy)};
     BOOST_REQUIRE_EQUAL(c.leaves.size(), 4U);
     BOOST_CHECK_EQUAL(ladder::Decompile(c.leaves, ByHex()), policy);
@@ -91,17 +90,22 @@ BOOST_AUTO_TEST_CASE(normal_form)
     const auto by_key{Compile("batch(@pq)")};
     const std::string hashed{ladder::Decompile(by_key.leaves)};
     BOOST_CHECK(Compile(hashed, {}).leaves == by_key.leaves);
-    // Reserved conditions compile (they are soft-fork slots), with an explicit scheme where needed.
-    Compile("template(" + std::string(64, '1') + ")");
-    Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)");
+    // Reserved items are refused by default (anyone could spend the output until activation) and
+    // compile only when asked for explicitly. void() of a reserved scheme is a plain restriction.
+    BOOST_CHECK(Fails("template(" + std::string(64, '1') + ")").find("reserved") != std::string::npos);
+    BOOST_CHECK(Fails("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)").find("reserved") != std::string::npos);
+    Compile("template(" + std::string(64, '1') + ")", ALIASES, /*allow_reserved=*/true);
+    Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)", ALIASES, /*allow_reserved=*/true);
+    Compile("and(void(slh_dsa_128s),pk(@a))");
     // Whitespace is allowed.
     Compile("or( pk(@a) ,\n pk(@pq) )");
 }
 
 BOOST_AUTO_TEST_CASE(fails_closed)
 {
-    Fails("!pk(@a)");                            // only live() inverts
-    Fails("!or(pk(@a),pk(@b))");
+    Fails("!pk(@a)");                            // no inverted forms
+    Fails("!void(secp256k1)");
+    Fails("live(secp256k1)");                    // old name
     Fails("multi(1,@a,@b)");                     // unknown fragment
     Fails("pk(@nobody)");                        // unknown alias
     Fails("pk(" + std::string(40, 'a') + ")");   // 20-byte key fits no scheme
@@ -111,7 +115,7 @@ BOOST_AUTO_TEST_CASE(fails_closed)
     Fails("older(0)");
     Fails("after(2147483648)");
     Fails("sha256(00)");
-    Fails("live(rsa)");
+    Fails("void(rsa)");
     Fails("or(pk(@a))");                         // or/and need two arguments
     Fails("thresh(4,pk(@a),pk(@b),pk(@c))");
     Fails("pk(@a))");                            // trailing characters

@@ -2,7 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://opensource.org/license/mit/.
 
-// SHRINCS verification cost (bips#2407), next to the BIP340 baseline in op_cbv.cpp
+// SHRINCS verification cost (bips#2407), next to the BIP340 baseline in batch.cpp
 // (SchnorrVerifyBIP340): the basis for the Ladder Leaf validation weights.
 
 #include <bench/bench.h>

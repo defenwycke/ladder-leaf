@@ -38,25 +38,33 @@ Schnorr, SHRINCS**. Reserved: SLH-DSA, ML-DSA, FALCON, P-521.
 Multisig is one rung per k-subset (no threshold condition, as in `RUNG_LEAF_SPEC.md`).
 - **Goal:** covers payments, multisig, timelocked vaults and Lightning (see below), nothing more.
 
-### 4. `SCHEME_LIVE(scheme)`: the contact
-- Normal: holds while the scheme is not flagged. The rung drops out when it is.
-- Inverted: holds **only after** the flag, for rescue rungs (for example a proof of seed knowledge).
-- Takes no witness data, so inversion is safe.
-- **Goal:** owners consent at creation, so switching off a scheme is not confiscation.
-- **Goal:** hybrid rungs (`PQ_SIG secp256k1 AND PQ_SIG SHRINCS`) stay legal: they leave the contact
-  off and stay as strong as SHRINCS. Their design bans hybrids because a leaf-wide switch would
-  confiscate them.
+### 4. `void(scheme)`: the contact (replaced `SCHEME_LIVE` / `!live` on 11.12.2026)
+- A leaf carrying `void(scheme)` stops working once a soft fork flags that scheme. No inverted form:
+  a flag can only void leaves, never open one, so every flag is a plain soft fork and flags for
+  SHRINCS or later schemes can be added when needed (no need to define them all in fork 1).
+- Takes no witness data. On a scheme with no flag yet (reserved or not) it simply holds.
+- **Goal:** owners consent at creation, so voiding is not confiscation. Coins that never move into
+  such an output (old, lost, Satoshi's) are untouched: the legacy-freeze question stays separate.
+- **Goal:** migrate once, early: keep spending with Schnorr; if the flag comes the coin is already
+  protected, with no second move in a crisis. What it protects against precisely: Schnorr public keys
+  that leaked anyway (xpubs, reuse, earlier spends). At rest, P2MR already hides keys.
+- Hybrid leaves (Schnorr AND SHRINCS) carry no contact and stay valid. (The current Core design also
+  keeps hybrids; an earlier note here said it banned them, which is no longer true.)
+- Against the Core tripwire: same consent model; the difference is the trigger. A tripwire needs
+  someone to prove a break publicly (a thief never will) and covers only its curve; a flag is a soft
+  fork, slower, but needs no attacker cooperation, and nobody opposes a flag that only touches
+  coins whose owners asked for it.
 
 ### 5. The flag
-One flag per scheme family. It is set by **whichever comes first**:
-- a later soft fork, or
-- an on-chain proof of a break: a valid signature under a NUMS key for that scheme
-  (`"RungTrip/secp256k1"`), effective after a confirmation delay (about 100 blocks, to be decided)
-  so a reorg cannot make it flap.
-- **Goal:** a stated expectation that classical signatures retire, with a trigger nobody can fake,
-  that only touches rungs whose owners opted in.
+One flag per signature scheme, each its own versionbits deployment, all defined in fork 1 and never
+active until a later soft fork turns one on (user decision 11.12.2026: a void for every scheme):
+`ladder_void_secp256k1` (bit 3), `ladder_void_shrincs` (5), `ladder_void_slh_dsa_128s` (6),
+`ladder_void_ml_dsa_44` (7), `ladder_void_falcon_512` (8), `ladder_void_p521` (9); `ladder_template`
+is bit 4. A flag voids only its own scheme's contact. The on-chain trip proof was built and shelved (branch `shelf/trip-proof`): an attacker who
+can break the curve steals quietly and never trips it.
+- **Goal:** a trigger nobody can fake, that only touches leaves whose owners opted in.
 
-### 6. `PQ_BATCH` (OP_CBV v4, unchanged)
+### 6. Batching (`batch(K)`; was OP_CBV v4, renamed 11.12.2026)
 One whole-transaction signature per key per transaction; other inputs claim it with an empty item
 and a bitmap bit.
 - **Goal:** migration fits in block space. A hash-based scheme cannot aggregate; this removes the

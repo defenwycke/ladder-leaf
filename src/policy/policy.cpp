@@ -264,7 +264,7 @@ TxValidationState ValidateInputsStandardness(const CTransaction& tx, const CCoin
 
 /** Tapscript stack item size limit. The single item of a <pubkey> OP_CHECKSIG_PQ leaf may be a
  *  post-quantum signature of a size its scheme allows (48-byte SHRINCS key),
- *  or, for an OP_CBV batch key, 1 byte (batched) or key + signature + bitmap for this transaction.
+ *  or, for a batch key, 1 byte (batched) or key + signature + bitmap for this transaction.
  *  Every other item keeps the normal limit. In a Taproot leaf the opcode is OP_SUCCESS
  *  (non-standard) unless -test=pqtaproot is set. */
 static bool TapscriptStackItemsStandard(std::span<const unsigned char> script_bytes, std::span<const std::vector<unsigned char>> stack, size_t n_inputs)
@@ -272,8 +272,8 @@ static bool TapscriptStackItemsStandard(std::span<const unsigned char> script_by
     if (stack.size() == 1 && script_bytes.size() >= 3 && script_bytes.back() == OP_CHECKSIG_PQ && script_bytes.size() == size_t{script_bytes[0]} + 2) {
         const size_t size{stack[0].size()};
         if (PQSignatureSizeOK(script_bytes[0], stack[0])) return true;
-        if (script_bytes[0] == CBV_BATCH_KEY_SIZE) {
-            if (const auto key_size{CBVKeyScheme(script_bytes[1])}) {
+        if (script_bytes[0] == BATCH_KEY_SIZE) {
+            if (const auto key_size{BatchKeyScheme(script_bytes[1])}) {
                 const size_t bitmap_size{(n_inputs + 7) / 8};
                 if (size > *key_size + bitmap_size && PQSignatureSizeOK(*key_size, std::span{stack[0]}.subspan(*key_size, size - *key_size - bitmap_size))) return true;
             }

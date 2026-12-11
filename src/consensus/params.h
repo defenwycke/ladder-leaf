@@ -37,7 +37,12 @@ constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
-    DEPLOYMENT_LADDER_RETIRE_SECP256K1, // Ladder Leaf: retire secp256k1 (SCHEME_LIVE contacts open)
+    // Ladder Leaf: flags for the schemes in use (secp256k1, SHRINCS, P-521); leaves carrying
+    // void(scheme) stop working once it activates. Flags only void, so each is a plain soft fork, and
+    // a reserved scheme gets its deployment when it is activated (the rule is already in place).
+    DEPLOYMENT_LADDER_VOID_SECP256K1,
+    DEPLOYMENT_LADDER_VOID_SHRINCS,
+    DEPLOYMENT_LADDER_VOID_P521,
     DEPLOYMENT_LADDER_TEMPLATE,         // Ladder Leaf: activate the reserved TEMPLATE condition
     // NOTE: Also add new deployments to VersionBitsDeploymentInfo in deploymentinfo.cpp
     // Removing an entry may require bumping MinBIP9WarningHeight.

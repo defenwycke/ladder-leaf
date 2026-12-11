@@ -121,11 +121,11 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Post-quantum signature has the wrong size";
         case SCRIPT_ERR_PQ_SIG:
             return "Invalid post-quantum signature";
-        case SCRIPT_ERR_CBV_NO_CONTEXT:
+        case SCRIPT_ERR_BATCH_NO_CONTEXT:
             return "Batch key used without transaction-level context";
-        case SCRIPT_ERR_CBV_TEMPLATE:
+        case SCRIPT_ERR_BATCH_TEMPLATE:
             return "Batch key outside the leaf <batch key> OP_CHECKSIG_PQ";
-        case SCRIPT_ERR_CBV_BITMAP:
+        case SCRIPT_ERR_BATCH_BITMAP:
             return "Invalid authorised-input bitmap";
         case SCRIPT_ERR_LADDER_MALFORMED:
             return "Ladder leaf is malformed";
@@ -135,8 +135,8 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Ladder witness item has the wrong size for its condition";
         case SCRIPT_ERR_LADDER_UNSATISFIED:
             return "Ladder condition not satisfied";
-        case SCRIPT_ERR_LADDER_SCHEME_RETIRED:
-            return "Ladder SCHEME_LIVE contact is open";
+        case SCRIPT_ERR_LADDER_VOID:
+            return "Ladder rung is void: its signature scheme has been flagged";
         case SCRIPT_ERR_DISCOURAGE_LADDER_RESERVED:
             return "Ladder reserved condition or scheme is not active yet";
         case SCRIPT_ERR_OP_CODESEPARATOR:

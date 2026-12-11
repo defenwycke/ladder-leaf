@@ -75,7 +75,7 @@ add_executable(test_bitcoin
   netbase_tests.cpp
   node_init_tests.cpp
   node_warnings_tests.cpp
-  op_cbv_tests.cpp
+  batch_tests.cpp
   orphanage_tests.cpp
   p2mr_vector_tests.cpp
   pcp_tests.cpp

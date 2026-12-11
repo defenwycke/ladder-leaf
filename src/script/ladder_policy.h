@@ -28,8 +28,7 @@
  *                           or the 32-byte SHA256 of it)
  *      older(n) | after(n)  relative / absolute timelock, 1 <= n < 2^31
  *      sha256(H)            32-byte hash; the witness reveals the preimage
- *      live(scheme)         holds while the scheme is not retired
- *      !live(scheme)        holds only once the scheme is retired (the rescue contact)
+ *      void(scheme)         the rung is void once a soft fork flags the scheme
  *      template(H)          BIP119 default template hash (reserved: inactive until a soft fork)
  *    KEY = hex | @alias     (aliases map to key bytes)
  *    scheme = secp256k1 | shrincs | slh_dsa_128s | ml_dsa_44 | falcon_512 | p521
@@ -49,10 +48,13 @@ struct CompiledPolicy {
 
 /** Compile a policy. Fails closed: unknown names, wrong key sizes, a key of a scheme the condition
  *  cannot use, a rung over MAX_CONDITIONS, more than MAX_POLICY_RUNGS rungs, and anything
- *  ParseLeaf would reject all return nullopt with `error` set. */
+ *  ParseLeaf would reject all return nullopt with `error` set.
+ *
+ *  Reserved items (template(), a pk() with a reserved scheme) are refused unless allow_reserved:
+ *  until a soft fork activates them, a rung holding one can be spent by anyone. */
 std::optional<CompiledPolicy> CompilePolicy(std::string_view policy,
                                             const std::map<std::string, std::vector<unsigned char>>& aliases,
-                                            std::string& error);
+                                            std::string& error, bool allow_reserved = false);
 
 /** The canonical policy for a list of leaves: or(...) of rungs, and(...) of conditions, keys and
  *  hashes in hex (or @alias where `aliases_by_hex` names the key). Empty if a leaf is malformed.

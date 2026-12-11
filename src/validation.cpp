@@ -1136,7 +1136,7 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
     if (m_active_chainstate.m_chainman.GetConsensus().pq_taproot) scriptVerifyFlags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
     // Ladder Leaf deployments: policy follows the rules the next block is checked with, so a
-    // retired scheme is refused here and an activated reserved condition is no longer discouraged.
+    // flagged scheme is refused here and an activated reserved condition is no longer discouraged.
     scriptVerifyFlags |= LadderFlagsAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman);
 
     // Check input scripts and signatures.
@@ -1177,10 +1177,9 @@ bool MemPoolAccept::ConsensusScriptChecks(Workspace& ws)
     // invalid blocks (using TestBlockValidity), however allowing such
     // transactions into the mempool can be exploited as a DoS attack.
     script_verify_flags currentBlockScriptVerifyFlags{GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman)};
-    // Ladder Leaf: use the next block's Ladder rules, as policy does. Retirement is not a pure
-    // tightening (it closes the inverted SCHEME_LIVE contact), so the tip's rules can refuse a
-    // spend the next block accepts.
-    currentBlockScriptVerifyFlags &= ~(SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1 | SCRIPT_VERIFY_LADDER_TEMPLATE);
+    // Ladder Leaf: use the next block's Ladder rules, as policy does, so a spend the next block
+    // voids (a scheme flagged at that height) is not let in on the tip's rules.
+    currentBlockScriptVerifyFlags &= ~LadderFlagsAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, /*all=*/true);
     currentBlockScriptVerifyFlags |= LadderFlagsAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman);
     if (!CheckInputsFromMempoolAndCache(tx, state, m_view, m_pool, currentBlockScriptVerifyFlags,
                                         ws.m_precomputed_txdata, m_active_chainstate.CoinsTip(), GetValidationCache())) {
@@ -2105,8 +2104,8 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
     }
     assert(txdata.m_spent_outputs.size() == tx.vin.size());
 
-    // OP_CBV: fresh per-input records for this run of the script checks.
-    txdata.m_cbv_records.assign(tx.vin.size(), CBVRecord{});
+    // batching: fresh per-input records for this run of the script checks.
+    txdata.m_batch_records.assign(tx.vin.size(), BatchRecord{});
 
     for (unsigned int i = 0; i < tx.vin.size(); i++) {
 
@@ -2135,14 +2134,14 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
         }
     }
 
-    // OP_CBV: the transaction-level rule needs every input's record. With pvChecks the
+    // batching: the transaction-level rule needs every input's record. With pvChecks the
     // checks run later, in parallel, and the caller (ConnectBlock) applies this rule afterwards.
     if (!pvChecks) {
-        if (const CBVResult cbv{CheckCBVTransaction(txdata.m_cbv_records)}; cbv != CBVResult::OK) {
+        if (const BatchResult batch_result{CheckBatchTransaction(txdata.m_batch_records)}; batch_result != BatchResult::OK) {
             if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
-                return state.Invalid(TxValidationResult::TX_NOT_STANDARD, CBVResultString(cbv), tx.GetWitnessHash().ToString());
+                return state.Invalid(TxValidationResult::TX_NOT_STANDARD, BatchResultString(batch_result), tx.GetWitnessHash().ToString());
             } else {
-                return state.Invalid(TxValidationResult::TX_CONSENSUS, CBVResultString(cbv), tx.GetWitnessHash().ToString());
+                return state.Invalid(TxValidationResult::TX_CONSENSUS, BatchResultString(batch_result), tx.GetWitnessHash().ToString());
             }
         }
     }
@@ -2270,15 +2269,18 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     return fClean ? DISCONNECT_OK : DISCONNECT_UNCLEAN;
 }
 
-script_verify_flags LadderFlagsAfter(const CBlockIndex* pindexPrev, const ChainstateManager& chainman)
+script_verify_flags LadderFlagsAfter(const CBlockIndex* pindexPrev, const ChainstateManager& chainman, bool all)
 {
     // Ladder Leaf deployments (never active outside tests that set -vbparams).
+    static const std::pair<Consensus::DeploymentPos, script_verify_flags> LADDER[]{
+        {Consensus::DEPLOYMENT_LADDER_VOID_SECP256K1, SCRIPT_VERIFY_LADDER_VOID_SECP256K1},
+        {Consensus::DEPLOYMENT_LADDER_VOID_SHRINCS, SCRIPT_VERIFY_LADDER_VOID_SHRINCS},
+        {Consensus::DEPLOYMENT_LADDER_VOID_P521, SCRIPT_VERIFY_LADDER_VOID_P521},
+        {Consensus::DEPLOYMENT_LADDER_TEMPLATE, SCRIPT_VERIFY_LADDER_TEMPLATE},
+    };
     script_verify_flags flags{};
-    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_LADDER_RETIRE_SECP256K1)) {
-        flags |= SCRIPT_VERIFY_LADDER_RETIRE_SECP256K1;
-    }
-    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_LADDER_TEMPLATE)) {
-        flags |= SCRIPT_VERIFY_LADDER_TEMPLATE;
+    for (const auto& [pos, flag] : LADDER) {
+        if (all || DeploymentActiveAfter(pindexPrev, chainman, pos)) flags |= flag;
     }
     return flags;
 }
@@ -2306,7 +2308,7 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     if (chainman.GetParams().GetChainType() == ChainType::REGTEST) {
         flags |= SCRIPT_VERIFY_P2MR;
         flags |= SCRIPT_VERIFY_PQSIG; // placeholder post-quantum checksig, regtest only like P2MR
-        flags |= SCRIPT_VERIFY_CBV;
+        flags |= SCRIPT_VERIFY_BATCH;
         flags |= SCRIPT_VERIFY_LADDER_LEAF; // Ladder Leaf prototype, regtest only like P2MR
         if (consensusparams.pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
     }
@@ -2664,13 +2666,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, strprintf("block-script-verify-flag-failed (%s)", ScriptErrorString(parallel_result->first)), parallel_result->second);
         }
     }
-    // OP_CBV: transaction-level rule for checks that ran in parallel (inline checks applied it in
+    // batching: transaction-level rule for checks that ran in parallel (inline checks applied it in
     // CheckInputScripts). Records are empty when scripts were not executed (cache hit, coinbase).
     if (control && state.IsValid()) {
         for (size_t i = 0; i < block.vtx.size(); ++i) {
-            if (txsdata[i].m_cbv_records.empty()) continue;
-            if (const CBVResult cbv{CheckCBVTransaction(txsdata[i].m_cbv_records)}; cbv != CBVResult::OK) {
-                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, CBVResultString(cbv), block.vtx[i]->GetWitnessHash().ToString());
+            if (txsdata[i].m_batch_records.empty()) continue;
+            if (const BatchResult batch_result{CheckBatchTransaction(txsdata[i].m_batch_records)}; batch_result != BatchResult::OK) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, BatchResultString(batch_result), block.vtx[i]->GetWitnessHash().ToString());
                 break;
             }
         }
@@ -3149,6 +3151,37 @@ bool Chainstate::ConnectTip(
         m_chainman.m_options.signals->MempoolTransactionsRemovedForBlock(block_to_connect, std::move(txs_removed_for_block), pindexNew->nHeight);
     }
     UpdateTip(pindexNew);
+
+    // Ladder Leaf: when a flag takes effect with the next block (a scheme flagged, a reserved
+    // condition activated), spends accepted under the old rules may now be invalid. Drop them, so
+    // block templates never include a spend the next block would reject.
+    if (m_mempool) {
+        const script_verify_flags next_ladder{LadderFlagsAfter(pindexNew, m_chainman)};
+        if (next_ladder != LadderFlagsAfter(pindexNew->pprev, m_chainman)) {
+            script_verify_flags flags{STANDARD_SCRIPT_VERIFY_FLAGS | next_ladder};
+            if (m_chainman.GetConsensus().pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
+            CCoinsViewMemPool view_mempool{&CoinsTip(), *m_mempool};
+            CCoinsViewCache view{&view_mempool};
+            std::vector<CTransactionRef> to_remove;
+            for (const auto& info : m_mempool->infoAll()) {
+                const CTransaction& tx{*info.tx};
+                std::vector<CTxOut> spent;
+                spent.reserve(tx.vin.size());
+                for (const auto& in : tx.vin) spent.push_back(view.AccessCoin(in.prevout).out);
+                PrecomputedTransactionData txdata;
+                txdata.Init(tx, std::move(spent));
+                TxValidationState tx_state;
+                if (!CheckInputScripts(tx, tx_state, view, flags, /*cacheSigStore=*/false, /*cacheFullScriptStore=*/false,
+                                       txdata, m_chainman.m_validation_cache)) {
+                    to_remove.push_back(info.tx);
+                }
+            }
+            for (const auto& tx : to_remove) {
+                LogInfo("Ladder: removing %s from the mempool, invalid under the next block's rules\n", tx->GetHash().ToString());
+                m_mempool->removeRecursive(*tx, MemPoolRemovalReason::REORG);
+            }
+        }
+    }
 
     const auto time_6{SteadyClock::now()};
     m_chainman.time_post_connect += time_6 - time_5;

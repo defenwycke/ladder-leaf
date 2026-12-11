@@ -2,7 +2,7 @@
 # Copyright (c) 2026-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test OP_CBV (one post-quantum signature for several inputs) on regtest.
+"""Test batching (one post-quantum signature for several inputs) on regtest.
 
 Each coin has one leaf: <batch key> OP_CHECKSIG_PQ, batch key = 0xb1 || SHA256(K), where
 OP_CHECKSIG_PQ is a placeholder for the post-quantum checksig Bitcoin adopts. One input carries
@@ -51,8 +51,8 @@ from test_framework.wallet import MiniWallet
 
 # Provisional opcodes and hash type, see src/script/script.h and interpreter.h.
 OP_CHECKSIG_PQ = CScriptOp(0xd0)
-CBV_BATCH_KEY_TYPE = 0xb1
-CBV_BATCHED = b'\x01'
+BATCH_KEY_TYPE = 0xb1
+BATCH_CLAIM = b'\x01'
 CONTROL_BYTE = LEAF_VERSION_TAPSCRIPT | 1
 SHRINCS_TREE = bytes([SH.FXMSS_SHAPE_BALANCED, 6])  # 64 stateful signatures per key, then stateless
 
@@ -69,9 +69,10 @@ def sha256(b):
     return hashlib.sha256(b).digest()
 
 
-def all_tx_sighash(tx, spent_outputs, anchor_index, bitmap):
-    """The ALL_TX message: hash type, the BIP341 single-SHA256 components, the index of the input
-    carrying the signature, and SHA256 of the authorised-input bitmap."""
+def all_tx_sighash(tx, spent_outputs, anchor_index, bitmap, leaf_hashes):
+    """The ALL_TX message: the BIP341 single-SHA256 components, the index of the input carrying the
+    signature, SHA256 of the authorised-input bitmap, the annexes, and the tapleaf hashes of the
+    authorised inputs (leaf_hashes: one 32-byte hash per input)."""
     msg = struct.pack("<I", tx.version) + struct.pack("<I", tx.nLockTime)
     msg += sha256(b''.join(i.prevout.serialize() for i in tx.vin))
     msg += sha256(b''.join(struct.pack("<q", o.nValue) for o in spent_outputs))
@@ -80,7 +81,8 @@ def all_tx_sighash(tx, spent_outputs, anchor_index, bitmap):
     msg += sha256(b''.join(o.serialize() for o in tx.vout))
     msg += struct.pack("<I", anchor_index) + sha256(bitmap)
     msg += sha256(b'\x00' * len(tx.vin))  # per-input annex commitment: none of our inputs has one
-    return TaggedHash("CBV/AllTx", msg)
+    msg += sha256(b''.join(h for i, h in enumerate(leaf_hashes) if bitmap[i // 8] >> (i % 8) & 1))
+    return TaggedHash("Batch/AllTx", msg)
 
 
 def bitmap_for(n_inputs, indices):
@@ -92,7 +94,7 @@ def bitmap_for(n_inputs, indices):
 
 # Wallet secret for per-address blinding and internal keys. It must be secret: derived from a public
 # counter, anyone who learns K could find every unspent address of the wallet (v1 review finding).
-WALLET_SECRET = hashlib.sha256(b"feature_op_cbv test wallet seed").digest()
+WALLET_SECRET = hashlib.sha256(b"feature_batch test wallet seed").digest()
 
 
 def wallet_derive(tag, nonce):
@@ -114,7 +116,7 @@ class PQKey:
     def derived(j):
         """Window key j from the wallet secret (in a real wallet: derived from the seed)."""
         k = PQKey.__new__(PQKey)
-        seed = wallet_derive(b"OP_CBV/window-key", j)
+        seed = wallet_derive(b"Batch/window-key", j)
         k.sk, k.pk = SH.shrincs_keygen(seed + hashlib.sha256(seed).digest()[:16], SHRINCS_TREE)
         k.ctr = 0
         k.id = sha256(k.pk)
@@ -132,14 +134,14 @@ class Coin:
     FORM = "p2mr"
 
     def __init__(self, key, nonce, individual=False):
-        self.leaf = CScript([key.pk if individual else bytes([CBV_BATCH_KEY_TYPE]) + key.id, OP_CHECKSIG_PQ])
+        self.leaf = CScript([key.pk if individual else bytes([BATCH_KEY_TYPE]) + key.id, OP_CHECKSIG_PQ])
         if Coin.FORM == "p2trv2":
-            internal = compute_xonly_pubkey(wallet_derive(b"OP_CBV/internal", nonce))[0]
+            internal = compute_xonly_pubkey(wallet_derive(b"Batch/internal", nonce))[0]
             info = taproot_construct(internal, [("leaf", self.leaf)])
             self.control = bytes([info.leaves["leaf"].version + info.negflag]) + info.internal_pubkey
             self.spk = info.scriptPubKey
         else:
-            blind = wallet_derive(b"OP_CBV/blind", nonce)
+            blind = wallet_derive(b"Batch/blind", nonce)
             self.control = bytes([CONTROL_BYTE]) + blind
             self.spk = CScript([OP_2, tapbranch_hash(tapleaf_hash(self.leaf), blind)])
         self.outpoint = None
@@ -155,15 +157,15 @@ class WindowCoin:
     def __init__(self, keys, index, w):
         self.index = index
         self.window = {index + j: keys[index + j] for j in range(w)}
-        self.leaves = {k: CScript([bytes([CBV_BATCH_KEY_TYPE]) + key.id, OP_CHECKSIG_PQ]) for k, key in self.window.items()}
+        self.leaves = {k: CScript([bytes([BATCH_KEY_TYPE]) + key.id, OP_CHECKSIG_PQ]) for k, key in self.window.items()}
         scripts = [(str(k), leaf) for k, leaf in self.leaves.items()]
         if Coin.FORM == "p2trv2":
-            internal = compute_xonly_pubkey(wallet_derive(b"OP_CBV/internal", 50_000 + index))[0]
+            internal = compute_xonly_pubkey(wallet_derive(b"Batch/internal", 50_000 + index))[0]
             info = taproot_construct(internal, scripts)
             self.spk = info.scriptPubKey
             self.controls = {k: bytes([info.leaves[str(k)].version + info.negflag]) + info.internal_pubkey + info.leaves[str(k)].merklebranch for k in self.leaves}
         else:
-            blind = wallet_derive(b"OP_CBV/blind", 50_000 + index)
+            blind = wallet_derive(b"Batch/blind", 50_000 + index)
             info = taproot_construct(compute_xonly_pubkey(b"\x01" * 32)[0], [scripts, lambda h: blind] if len(scripts) > 1 else [scripts[0], lambda h: blind])
             self.spk = CScript([OP_2, info.merkle_root])
             self.controls = {k: bytes([CONTROL_BYTE]) + info.leaves[str(k)].merklebranch for k in self.leaves}
@@ -171,7 +173,7 @@ class WindowCoin:
         self.txout = None
 
 
-class OPCBVTest(BitcoinTestFramework):
+class BatchTest(BitcoinTestFramework):
     def add_options(self, parser):
         parser.add_argument("--leaf-form", dest="leaf_form", choices=["p2mr", "p2trv2"], default="p2mr",
                             help="P2MR output (default) or a Taproot stand-in for P2TRv2")
@@ -212,12 +214,12 @@ class OPCBVTest(BitcoinTestFramework):
         spent = [c.txout for c in coins]
         bitmap = bitmap_for(len(coins), range(len(coins)) if authorised is None else authorised)
         index = anchor_index if signed_index is None else signed_index
-        sig = key.pk + key.sign(all_tx_sighash(tx, spent, index, bitmap)) + bitmap
+        sig = key.pk + key.sign(all_tx_sighash(tx, spent, index, bitmap, [tapleaf_hash(c.leaf) for c in coins])) + bitmap
         for i, c in enumerate(coins):
             if i == anchor_index:
                 tx.wit.vtxinwit[i].scriptWitness.stack = [sig, c.leaf, c.control]
             else:
-                tx.wit.vtxinwit[i].scriptWitness.stack = [CBV_BATCHED, c.leaf, c.control]
+                tx.wit.vtxinwit[i].scriptWitness.stack = [BATCH_CLAIM, c.leaf, c.control]
         return tx
 
     def witness_individual(self, tx, coins, key):
@@ -335,7 +337,7 @@ class OPCBVTest(BitcoinTestFramework):
             tx = self.spend(coins[:n], fee_sat=n * 100)
             for i, c in enumerate(coins[:n]):
                 tx.wit.vtxinwit[i].scriptWitness.stack = ([b'\x00' * (48 + 1 + 16 + 1 + 2 + SH.WOTS_C_CHAINS_SIZE + 16 * SHRINCS_TREE[1] + (n + 7) // 8), c.leaf, c.control] if i == 0
-                                                          else [CBV_BATCHED, c.leaf, c.control])
+                                                          else [BATCH_CLAIM, c.leaf, c.control])
             if tx.get_weight() <= max_weight:
                 return self.witness_batched(self.spend(coins[:n], fee_sat=n * 100), coins[:n], key)
             n -= 1
@@ -387,10 +389,13 @@ class OPCBVTest(BitcoinTestFramework):
             k = coins[group[-1]].index  # in every group member's window
             key = keys[k]
             bitmap = bitmap_for(len(coins), group)
-            sig = key.pk + key.sign(all_tx_sighash(tx, spent, group[0], bitmap)) + bitmap
+            leaf_hashes = [bytes(32)] * len(coins)
+            for i in group:
+                leaf_hashes[i] = tapleaf_hash(coins[i].leaves[k])
+            sig = key.pk + key.sign(all_tx_sighash(tx, spent, group[0], bitmap, leaf_hashes)) + bitmap
             for i in group:
                 c = coins[i]
-                tx.wit.vtxinwit[i].scriptWitness.stack = [sig if i == group[0] else CBV_BATCHED, c.leaves[k], c.controls[k]]
+                tx.wit.vtxinwit[i].scriptWitness.stack = [sig if i == group[0] else BATCH_CLAIM, c.leaves[k], c.controls[k]]
         return tx, len(groups)
 
     def measure_windows(self, ws, ns):
@@ -460,8 +465,8 @@ class OPCBVTest(BitcoinTestFramework):
 
         no_anchor = self.spend(coins)
         for i, c in enumerate(coins):
-            no_anchor.wit.vtxinwit[i].scriptWitness.stack = [CBV_BATCHED, c.leaf, c.control]
-        self.assert_rejected(no_anchor, "cbv-missing-signature")
+            no_anchor.wit.vtxinwit[i].scriptWitness.stack = [BATCH_CLAIM, c.leaf, c.control]
+        self.assert_rejected(no_anchor, "batch-missing-signature")
 
         # Third party moves the signature to another input: its signed index no longer matches.
         moved = self.witness_batched(self.spend(coins), coins, key, anchor_index=1, signed_index=0)
@@ -476,7 +481,7 @@ class OPCBVTest(BitcoinTestFramework):
         # v1 review theft case: the owner's signature authorises inputs 0 and 1 only; a counterparty
         # added the owner's third coin.
         theft = self.witness_batched(self.spend(coins), coins, key, authorised=[0, 1])
-        self.assert_rejected(theft, "cbv-not-authorised")
+        self.assert_rejected(theft, "batch-not-authorised")
 
         changed = self.witness_batched(self.spend(coins), coins, key)
         changed.vout[0].nValue -= 1
@@ -488,10 +493,10 @@ class OPCBVTest(BitcoinTestFramework):
         mixed = self.spend([foreign] + coins[:1])
         spent = [foreign.txout, coins[0].txout]
         bitmap = bitmap_for(2, [0, 1])
-        sig = other_key.pk + other_key.sign(all_tx_sighash(mixed, spent, 0, bitmap)) + bitmap
+        sig = other_key.pk + other_key.sign(all_tx_sighash(mixed, spent, 0, bitmap, [tapleaf_hash(foreign.leaf), tapleaf_hash(coins[0].leaf)])) + bitmap
         mixed.wit.vtxinwit[0].scriptWitness.stack = [sig, foreign.leaf, foreign.control]
-        mixed.wit.vtxinwit[1].scriptWitness.stack = [CBV_BATCHED, coins[0].leaf, coins[0].control]
-        self.assert_rejected(mixed, "cbv-missing-signature")
+        mixed.wit.vtxinwit[1].scriptWitness.stack = [BATCH_CLAIM, coins[0].leaf, coins[0].control]
+        self.assert_rejected(mixed, "batch-missing-signature")
         self.unspent_coins = coins
 
     def test_two_windows(self):
@@ -503,10 +508,10 @@ class OPCBVTest(BitcoinTestFramework):
         spent = [c.txout for c in coins]
         for key, anchor, group in ((k1, 0, [0, 1]), (k2, 2, [2, 3])):
             bitmap = bitmap_for(len(coins), group)
-            sig = key.pk + key.sign(all_tx_sighash(tx, spent, anchor, bitmap)) + bitmap
+            sig = key.pk + key.sign(all_tx_sighash(tx, spent, anchor, bitmap, [tapleaf_hash(c.leaf) for c in coins])) + bitmap
             for i in group:
                 c = coins[i]
-                tx.wit.vtxinwit[i].scriptWitness.stack = [sig, c.leaf, c.control] if i == anchor else [CBV_BATCHED, c.leaf, c.control]
+                tx.wit.vtxinwit[i].scriptWitness.stack = [sig, c.leaf, c.control] if i == anchor else [BATCH_CLAIM, c.leaf, c.control]
         res = self.mempool_result(tx)
         assert res['allowed'], res
         self.log.info(f"  4 inputs, 2 windows: {res['vsize']} vB")
@@ -522,9 +527,9 @@ class OPCBVTest(BitcoinTestFramework):
         Coin.FORM = "p2trv2"
         self.fund([tr, mr])
         tx = self.witness_batched(self.spend([tr, mr]), [tr, mr], key)
-        self.assert_rejected(tx, "cbv-missing-signature")
+        self.assert_rejected(tx, "batch-missing-signature")
         self.disconnect_nodes(0, 1)
-        self.submit_block_with([tx], accept=False, reason="cbv-missing-signature")
+        self.submit_block_with([tx], accept=False, reason="batch-missing-signature")
         self.connect_nodes(0, 1)
 
     def test_block_rejections(self, key):
@@ -534,10 +539,10 @@ class OPCBVTest(BitcoinTestFramework):
         self.disconnect_nodes(0, 1)
         no_anchor = self.spend(coins)
         for i, c in enumerate(coins):
-            no_anchor.wit.vtxinwit[i].scriptWitness.stack = [CBV_BATCHED, c.leaf, c.control]
-        self.submit_block_with([no_anchor], accept=False, reason="cbv-missing-signature")
+            no_anchor.wit.vtxinwit[i].scriptWitness.stack = [BATCH_CLAIM, c.leaf, c.control]
+        self.submit_block_with([no_anchor], accept=False, reason="batch-missing-signature")
         theft = self.witness_batched(self.spend(coins), coins, key, authorised=[0, 2])
-        self.submit_block_with([theft], accept=False, reason="cbv-not-authorised")
+        self.submit_block_with([theft], accept=False, reason="batch-not-authorised")
         moved = self.witness_batched(self.spend(coins), coins, key, anchor_index=2, signed_index=0)
         self.submit_block_with([moved], accept=False)
         good = self.witness_batched(self.spend(coins), coins, key)
@@ -577,4 +582,4 @@ class OPCBVTest(BitcoinTestFramework):
 
 
 if __name__ == '__main__':
-    OPCBVTest(__file__).main()
+    BatchTest(__file__).main()

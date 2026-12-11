@@ -1995,14 +1995,14 @@ BOOST_AUTO_TEST_CASE(compute_tapleaf)
 
 BOOST_AUTO_TEST_CASE(formatscriptflags)
 {
-    // quick check that FormatScriptFlags reports any unknown/unexpected bits (bits 0-28 are in use:
-    // the Ladder Leaf prototype added 26-28)
+    // quick check that FormatScriptFlags reports any unknown/unexpected bits (the Ladder Leaf
+    // prototype uses bits up to the mid 30s, so the examples use bits 40 and above)
     BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_P2SH), "P2SH");
     BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_TAPROOT), "P2SH,TAPROOT");
-    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_P2SH | script_verify_flags::from_int(1u<<31)), "P2SH,0x80000000");
-    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_TAPROOT | script_verify_flags::from_int(1u<<30)), "TAPROOT,0x40000000");
-    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_TAPROOT | script_verify_flags::from_int((1ull<<32) | (1ull<<58))), "TAPROOT,0x400000100000000");
-    BOOST_CHECK_EQUAL(FormatScriptFlags(script_verify_flags::from_int(1u<<29)), "0x20000000");
+    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_P2SH | script_verify_flags::from_int(1ull<<45)), "P2SH,0x200000000000");
+    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_TAPROOT | script_verify_flags::from_int(1ull<<44)), "TAPROOT,0x100000000000");
+    BOOST_CHECK_EQUAL(FormatScriptFlags(SCRIPT_VERIFY_TAPROOT | script_verify_flags::from_int((1ull<<40) | (1ull<<58))), "TAPROOT,0x400010000000000");
+    BOOST_CHECK_EQUAL(FormatScriptFlags(script_verify_flags::from_int(1ull<<41)), "0x20000000000");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

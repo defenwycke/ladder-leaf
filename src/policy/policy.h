@@ -110,7 +110,7 @@ inline constexpr script_verify_flags MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY
                                                              SCRIPT_VERIFY_TAPROOT |
                                                              SCRIPT_VERIFY_P2MR |
                                                              SCRIPT_VERIFY_PQSIG |
-                                                             SCRIPT_VERIFY_CBV |
+                                                             SCRIPT_VERIFY_BATCH |
                                                              SCRIPT_VERIFY_LADDER_LEAF};
 
 /**

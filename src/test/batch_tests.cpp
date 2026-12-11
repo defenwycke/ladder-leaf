@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-// OP_CBV tests: the transaction-level rule, and full script execution of OP_CHECKSIG_PQ
-// (PLACEHOLDER checksig) with OP_CBV batch keys in P2MR spends.
+// batching tests: the transaction-level rule, and full script execution of OP_CHECKSIG_PQ
+// (PLACEHOLDER checksig) with batch keys in P2MR spends.
 
 #include <hash.h>
 #include <primitives/transaction.h>
@@ -23,7 +23,7 @@
 #include <memory>
 #include <vector>
 
-BOOST_FIXTURE_TEST_SUITE(op_cbv_tests, BasicTestingSetup)
+BOOST_FIXTURE_TEST_SUITE(batch_tests, BasicTestingSetup)
 
 namespace {
 
@@ -37,9 +37,9 @@ uint256 Key(uint8_t b)
 }
 
 //! A record; each signature authorises every input (bitmap all ones) unless `authorised` is given.
-CBVRecord Rec(std::vector<uint256> claims, std::vector<uint256> provides, valtype authorised = valtype(4, 0xff))
+BatchRecord Rec(std::vector<uint256> claims, std::vector<uint256> provides, valtype authorised = valtype(4, 0xff))
 {
-    CBVRecord r{std::move(claims), {}};
+    BatchRecord r{std::move(claims), {}};
     for (const auto& k : provides) r.provides.push_back({k, authorised});
     return r;
 }
@@ -67,11 +67,11 @@ struct PQKey {
         signer = std::make_unique<shrincs::StatefulSigner>(sk);
     }
     valtype Sign(const uint256& msg) const { return signer->Sign(ctr++, msg, {}); }
-    //! The batch key, CBV_BATCH_KEY_TYPE || SHA256(K).
+    //! The batch key, BATCH_KEY_TYPE || SHA256(K).
     valtype BatchKey() const
     {
-        const uint256 id{CBVKeyId(pk)};
-        valtype bk{CBV_BATCH_KEY_TYPE};
+        const uint256 id{BatchKeyId(pk)};
+        valtype bk{BATCH_KEY_TYPE};
         bk.insert(bk.end(), id.begin(), id.end());
         return bk;
     }
@@ -117,10 +117,16 @@ struct Spend {
     {
         valtype bitmap{authorised.value_or(valtype((tx.vin.size() + 7) / 8, 0))};
         if (!authorised) for (size_t i = 0; i < tx.vin.size(); ++i) bitmap[i / 8] |= 1 << (i % 8);
+        // The signature commits to the leaves the covered inputs reveal: sign over a copy whose
+        // witnesses already end in each input's leaf and control block.
+        CMutableTransaction shaped{tx};
+        for (size_t i = 0; i < shaped.vin.size(); ++i) {
+            shaped.vin[i].scriptWitness.stack = {valtype{BATCH_CLAIM}, valtype(outs[i]->leaf.begin(), outs[i]->leaf.end()), outs[i]->Control()};
+        }
         PrecomputedTransactionData d;
-        d.Init(tx, std::vector<CTxOut>{spent}, /*force=*/true);
+        d.Init(shaped, std::vector<CTxOut>{spent}, /*force=*/true);
         valtype sig{key.pk};
-        const valtype s{key.Sign(SignatureHashAllTx(tx, d, in, bitmap))};
+        const valtype s{key.Sign(SignatureHashAllTx(shaped, d, in, bitmap))};
         sig.insert(sig.end(), s.begin(), s.end());
         sig.insert(sig.end(), bitmap.begin(), bitmap.end());
         return sig;
@@ -129,14 +135,14 @@ struct Spend {
     {
         tx.vin[in].scriptWitness.stack = {sig, valtype(outs[in]->leaf.begin(), outs[in]->leaf.end()), outs[in]->Control()};
     }
-    void Batched(unsigned int in) { Witness(in, valtype{CBV_BATCHED}); }
+    void Batched(unsigned int in) { Witness(in, valtype{BATCH_CLAIM}); }
 };
 
-constexpr script_verify_flags FLAGS{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_CBV};
+constexpr script_verify_flags FLAGS{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_BATCH};
 
 struct Outcome {
     std::vector<ScriptError> input_errors; //!< SCRIPT_ERR_OK for inputs that passed
-    std::optional<CBVResult> cbv;          //!< set only if every input passed
+    std::optional<BatchResult> batch_result;          //!< set only if every input passed
 };
 
 //! What CheckInputScripts does: run every input's script, then the transaction-level rule.
@@ -144,7 +150,7 @@ Outcome Verify(const CMutableTransaction& tx, const std::vector<CTxOut>& spent, 
 {
     PrecomputedTransactionData txdata;
     txdata.Init(tx, std::vector<CTxOut>{spent});
-    txdata.m_cbv_records.assign(tx.vin.size(), CBVRecord{});
+    txdata.m_batch_records.assign(tx.vin.size(), BatchRecord{});
     Outcome out;
     bool all_ok{true};
     for (unsigned int i = 0; i < tx.vin.size(); ++i) {
@@ -154,20 +160,20 @@ Outcome Verify(const CMutableTransaction& tx, const std::vector<CTxOut>& spent, 
         out.input_errors.push_back(ok ? SCRIPT_ERR_OK : err);
         all_ok &= ok;
     }
-    if (all_ok) out.cbv = CheckCBVTransaction(txdata.m_cbv_records);
+    if (all_ok) out.batch_result = CheckBatchTransaction(txdata.m_batch_records);
     return out;
 }
 
 void CheckValid(const Outcome& o)
 {
     for (ScriptError e : o.input_errors) BOOST_CHECK_EQUAL(ScriptErrorString(e), ScriptErrorString(SCRIPT_ERR_OK));
-    BOOST_REQUIRE(o.cbv.has_value());
-    BOOST_CHECK_EQUAL(CBVResultString(*o.cbv), CBVResultString(CBVResult::OK));
+    BOOST_REQUIRE(o.batch_result.has_value());
+    BOOST_CHECK_EQUAL(BatchResultString(*o.batch_result), BatchResultString(BatchResult::OK));
 }
-void CheckRule(const Outcome& o, CBVResult want)
+void CheckRule(const Outcome& o, BatchResult want)
 {
-    BOOST_REQUIRE(o.cbv.has_value());
-    BOOST_CHECK_EQUAL(CBVResultString(*o.cbv), CBVResultString(want));
+    BOOST_REQUIRE(o.batch_result.has_value());
+    BOOST_CHECK_EQUAL(BatchResultString(*o.batch_result), BatchResultString(want));
 }
 void CheckError(const Outcome& o, unsigned int in, ScriptError want)
 {
@@ -194,12 +200,12 @@ ScriptError SpendLeaf(const CScript& leaf, std::vector<valtype> items, script_ve
 
 } // namespace
 
-BOOST_AUTO_TEST_CASE(cbv_transaction_rule)
+BOOST_AUTO_TEST_CASE(batch_transaction_rule)
 {
     const uint256 a{Key(0xaa)}, b{Key(0xbb)};
-    using R = CBVResult;
-    auto check = [](std::vector<CBVRecord> recs, R want) {
-        BOOST_CHECK_EQUAL(CBVResultString(CheckCBVTransaction(recs)), CBVResultString(want));
+    using R = BatchResult;
+    auto check = [](std::vector<BatchRecord> recs, R want) {
+        BOOST_CHECK_EQUAL(BatchResultString(CheckBatchTransaction(recs)), BatchResultString(want));
     };
     check({}, R::OK);
     check({Rec({}, {a})}, R::OK);                              // plain ALL_TX signature, no claims
@@ -218,7 +224,7 @@ BOOST_AUTO_TEST_CASE(cbv_transaction_rule)
     check({Rec({}, {a}, valtype{}), Rec({a}, {})}, R::NOT_AUTHORISED); // short bitmap: bit absent
 }
 
-BOOST_AUTO_TEST_CASE(cbv_batched_spend)
+BOOST_AUTO_TEST_CASE(batch_batched_spend)
 {
     const PQKey key{0x01};
     const Output o0{key, 0x10}, o1{key, 0x11}, o2{key, 0x12};
@@ -250,15 +256,15 @@ BOOST_AUTO_TEST_CASE(cbv_batched_spend)
     // Even K signing twice: one signature per key per transaction.
     Spend twice{s};
     twice.Witness(1, s.Sign(key, 1));
-    CheckRule(Verify(twice.tx, twice.spent), CBVResult::DUPLICATE_SIGNATURE);
+    CheckRule(Verify(twice.tx, twice.spent), BatchResult::DUPLICATE_SIGNATURE);
 
     // No full signature anywhere.
     Spend none{s};
     none.Batched(0);
-    CheckRule(Verify(none.tx, none.spent), CBVResult::MISSING_SIGNATURE);
+    CheckRule(Verify(none.tx, none.spent), BatchResult::MISSING_SIGNATURE);
 }
 
-BOOST_AUTO_TEST_CASE(cbv_signature_binds_the_whole_transaction)
+BOOST_AUTO_TEST_CASE(batch_signature_binds_the_whole_transaction)
 {
     const PQKey key{0x02};
     const Output o0{key, 0x20}, o1{key, 0x21}, o2{key, 0x22};
@@ -287,7 +293,7 @@ BOOST_AUTO_TEST_CASE(cbv_signature_binds_the_whole_transaction)
     theft.Witness(0, theft.Sign(key, 0, Bitmap(3, {0, 1})));
     theft.Batched(1);
     theft.Batched(2);
-    CheckRule(Verify(theft.tx, theft.spent), CBVResult::NOT_AUTHORISED);
+    CheckRule(Verify(theft.tx, theft.spent), BatchResult::NOT_AUTHORISED);
 
     // Another key's signature does not cover K's batched input.
     const PQKey other_key{0x03};
@@ -295,10 +301,10 @@ BOOST_AUTO_TEST_CASE(cbv_signature_binds_the_whole_transaction)
     Spend mixed{{&foreign, &o1}};
     mixed.Witness(0, mixed.Sign(other_key));
     mixed.Batched(1);
-    CheckRule(Verify(mixed.tx, mixed.spent), CBVResult::MISSING_SIGNATURE);
+    CheckRule(Verify(mixed.tx, mixed.spent), BatchResult::MISSING_SIGNATURE);
 }
 
-BOOST_AUTO_TEST_CASE(cbv_signature_encoding)
+BOOST_AUTO_TEST_CASE(batch_signature_encoding)
 {
     const PQKey key{0x04}, other{0x05};
     const Output o0{key, 0x40}, o1{key, 0x41};
@@ -308,7 +314,7 @@ BOOST_AUTO_TEST_CASE(cbv_signature_encoding)
     // K that does not hash to the batch key.
     s.Witness(0, s.Sign(other));
     CheckError(Verify(s.tx, s.spent), 0, SCRIPT_ERR_PQ_SIG);
-    // Wrong length (bitmap missing) and a 1-byte signature other than CBV_BATCHED.
+    // Wrong length (bitmap missing) and a 1-byte signature other than BATCH_CLAIM.
     valtype short_sig{s.Sign(key)};
     short_sig.pop_back();
     s.Witness(0, short_sig);
@@ -320,23 +326,23 @@ BOOST_AUTO_TEST_CASE(cbv_signature_encoding)
         valtype sig{s.Sign(key)};
         sig.back() = bitmap[0];
         s.Witness(0, sig);
-        CheckError(Verify(s.tx, s.spent), 0, SCRIPT_ERR_CBV_BITMAP);
+        CheckError(Verify(s.tx, s.spent), 0, SCRIPT_ERR_BATCH_BITMAP);
     }
     // Empty signature: false, as in BIP342.
     s.Witness(0, valtype{});
     CheckError(Verify(s.tx, s.spent), 0, SCRIPT_ERR_EVAL_FALSE);
 }
 
-BOOST_AUTO_TEST_CASE(cbv_soft_fork_properties)
+BOOST_AUTO_TEST_CASE(batch_soft_fork_properties)
 {
     const PQKey key{0x06};
     const Output o0{key, 0x60};
     Spend s{{&o0}};
     s.Batched(0); // a claim with no signature anywhere
 
-    CheckRule(Verify(s.tx, s.spent), CBVResult::MISSING_SIGNATURE);
+    CheckRule(Verify(s.tx, s.spent), BatchResult::MISSING_SIGNATURE);
     // Nodes with only the post-quantum checksig: an unknown key type, which succeeds (BIP342 hook).
-    const script_verify_flags pq_only{FLAGS & ~script_verify_flags{SCRIPT_VERIFY_CBV}};
+    const script_verify_flags pq_only{FLAGS & ~script_verify_flags{SCRIPT_VERIFY_BATCH}};
     CheckValid(Verify(s.tx, s.spent, pq_only));
     CheckError(Verify(s.tx, s.spent, pq_only | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE), 0, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
     // ... and K's full signature (a large element) is accepted by those nodes too.
@@ -344,13 +350,13 @@ BOOST_AUTO_TEST_CASE(cbv_soft_fork_properties)
     CheckValid(Verify(s.tx, s.spent, pq_only));
 }
 
-BOOST_AUTO_TEST_CASE(cbv_batch_key_only_in_template)
+BOOST_AUTO_TEST_CASE(batch_batch_key_only_in_template)
 {
     const PQKey key{0x07};
     // A batch key in any other leaf fails (a future opcode there could otherwise change what old and
     // new nodes record).
     const CScript extended = CScript() << key.BatchKey() << OP_CHECKSIG_PQ << OP_NOP;
-    BOOST_CHECK_EQUAL(ScriptErrorString(SpendLeaf(extended, {valtype{CBV_BATCHED}})), ScriptErrorString(SCRIPT_ERR_CBV_TEMPLATE));
+    BOOST_CHECK_EQUAL(ScriptErrorString(SpendLeaf(extended, {valtype{BATCH_CLAIM}})), ScriptErrorString(SCRIPT_ERR_BATCH_TEMPLATE));
     // Large elements only as the single element of a <pubkey> OP_CHECKSIG_PQ leaf (hashing DoS).
     const CScript hasher = CScript() << OP_SHA256 << OP_DROP << OP_0 << OP_IF << OP_CHECKSIG_PQ << OP_ENDIF << OP_TRUE;
     BOOST_CHECK_EQUAL(ScriptErrorString(SpendLeaf(hasher, {valtype(600, 1)})), ScriptErrorString(SCRIPT_ERR_PUSH_SIZE));
