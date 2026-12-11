@@ -127,6 +127,10 @@ BOOST_AUTO_TEST_CASE(parse_is_fail_closed)
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SCHEME_VOID, {0x7f})})));                    // unknown scheme
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::SIG, WithScheme(ladder::SHRINCS, valtype(32)))}))); // key size
     BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::SECP256K1, valtype(32)))}))); // no secp batch
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::P521, valtype(32)))})));      // batch is SHRINCS only
+    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::BATCH, WithScheme(ladder::SHRINCS, valtype(32)))})));
+    BOOST_CHECK(!ladder::ParseLeaf(Leaf({Cond(ladder::OLDER, {0x01, 0x00, 0x00, 0x80})})));                // disabled timelock
+    BOOST_CHECK(ladder::ParseLeaf(Leaf({Cond(ladder::OLDER, {0x01, 0x00, 0x00, 0x00})})));
     auto trailing{Leaf({Cond(ladder::SHA256, h)})};
     trailing.push_back(0);
     BOOST_CHECK(!ladder::ParseLeaf(trailing));

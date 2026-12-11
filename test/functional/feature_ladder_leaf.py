@@ -451,6 +451,12 @@ class LadderLeafTest(BitcoinTestFramework):
         for j, i in enumerate(range(1, n)):
             self.set_witness(alone, j, coins[i], "Q", [claim(i)])
         self.reject(alone, "batch-missing-signature")
+        # The full signature must sit in the first input of its group: moving it to a later input
+        # and leaving a claim in an earlier one is refused, so a third party cannot change the wtxid.
+        self.set_witness(tx, 0, coins[0], "Q", [claim(0)])
+        self.set_witness(tx, 1, coins[1], "Q", [sig + claim(1)])
+        self.set_witness(tx, 2, coins[2], "Q", [claim(2)])
+        self.reject(tx, "batch-not-authorised")
         self.set_witness(tx, 0, coins[0], "Q", [sig + claim(0)[:1] + claim(0)[1:]])
         for i in range(1, n):
             self.set_witness(tx, i, coins[i], "Q", [claim(i)])

@@ -1984,9 +1984,13 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<con
         }
         const uint256 root{LadderTreeRoot(sighash, depth, index, rest.subspan(3))};
         if (!VerifyPQSignature(sig.first(core_size), pubkey, root)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
-        // Offer this signature to tree claims in other inputs: it authorises every input.
+        // Offer this signature to tree claims in LATER inputs only. The full signature therefore
+        // sits in the first input of its group, and nobody can move it to another input and turn
+        // this one into a claim (which would change the wtxid without the signer's key).
         if (BatchRecord* record{GetBatchRecord()}) {
-            record->provides.push_back({LadderTreeKeyId(pubkey, root), std::vector<unsigned char>((txTo->vin.size() + 7) / 8, 0xff)});
+            std::vector<unsigned char> later((txTo->vin.size() + 7) / 8, 0);
+            for (size_t i = nIn + 1; i < txTo->vin.size(); ++i) later[i / 8] |= uint8_t(1 << (i % 8));
+            record->provides.push_back({LadderTreeKeyId(pubkey, root), std::move(later)});
         }
         return true;
     }

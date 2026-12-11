@@ -1126,6 +1126,19 @@ bool MemPoolAccept::PackageRBFChecks(const std::vector<CTransactionRef>& txns,
     return true;
 }
 
+/** Standard script flags for this chain. P2MR (BIP 360) and everything built on it in this
+ *  prototype is enforced by consensus on regtest only, so on every other chain its spends must
+ *  stay non-standard: without these flags a witness v2 spend hits the usual "reserved for
+ *  soft-fork upgrades" rule and is not relayed or mined, as Core does before any activation. */
+static script_verify_flags PolicyScriptVerifyFlags(const ChainstateManager& chainman)
+{
+    script_verify_flags flags{STANDARD_SCRIPT_VERIFY_FLAGS};
+    if (chainman.GetParams().GetChainType() != ChainType::REGTEST) {
+        flags &= ~(SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_BATCH | SCRIPT_VERIFY_LADDER_LEAF);
+    }
+    return flags;
+}
+
 bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
 {
     AssertLockHeld(cs_main);
@@ -1133,7 +1146,7 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     const CTransaction& tx = *ws.m_ptx;
     TxValidationState& state = ws.m_state;
 
-    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    script_verify_flags scriptVerifyFlags = PolicyScriptVerifyFlags(m_active_chainstate.m_chainman);
     if (m_active_chainstate.m_chainman.GetConsensus().pq_taproot) scriptVerifyFlags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
     // Ladder Leaf deployments: policy follows the rules the next block is checked with, so a
     // flagged scheme is refused here and an activated reserved condition is no longer discouraged.
@@ -3157,7 +3170,7 @@ bool Chainstate::ConnectTip(
     if (m_mempool) {
         const script_verify_flags next_ladder{LadderFlagsAfter(pindexNew, m_chainman)};
         if (next_ladder != LadderFlagsAfter(pindexNew->pprev, m_chainman)) {
-            script_verify_flags flags{STANDARD_SCRIPT_VERIFY_FLAGS | next_ladder};
+            script_verify_flags flags{PolicyScriptVerifyFlags(m_chainman) | next_ladder};
             if (m_chainman.GetConsensus().pq_taproot) flags |= SCRIPT_VERIFY_PQSIG_TAPROOT;
             CCoinsViewMemPool view_mempool{&CoinsTip(), *m_mempool};
             CCoinsViewCache view{&view_mempool};

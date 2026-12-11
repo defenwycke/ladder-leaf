@@ -79,10 +79,13 @@ bool PayloadOK(uint8_t type, std::span<const unsigned char> p)
     case BATCH: {
         if (p.size() != 33) return false;
         const auto s{GetScheme(p[0])};
-        // Batching is defined for active post-quantum schemes only.
-        return s && !s->reserved && p[0] != SECP256K1;
+        // Batching is defined for SHRINCS only: the batch key, its id and the signature check
+        // are SHRINCS's. Any other scheme byte is malformed rather than silently unspendable.
+        return s && p[0] == SHRINCS;
     }
     case OLDER:
+        // A typed timelock has no "disabled" form: a leaf with one could never be spent.
+        return p.size() == 4 && !(ReadLE32(p) & CTxIn::SEQUENCE_LOCKTIME_DISABLE_FLAG);
     case AFTER:
         return p.size() == 4;
     case SHA256:
@@ -276,9 +279,7 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             break;
         }
         case OLDER: {
-            const uint32_t n{ReadLE32(c.payload)};
-            // A typed timelock has no "disabled" form.
-            if (n & CTxIn::SEQUENCE_LOCKTIME_DISABLE_FLAG) return Fail(serror, SCRIPT_ERR_LADDER_MALFORMED);
+            const uint32_t n{ReadLE32(c.payload)}; // disable bit refused at parse (PayloadOK)
             if (!checker.CheckSequence(CScriptNum{int64_t{n}})) return Fail(serror, SCRIPT_ERR_UNSATISFIED_LOCKTIME);
             break;
         }
