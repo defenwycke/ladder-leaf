@@ -14,60 +14,63 @@ text{font-family:"Inter","Helvetica Neue",Arial,sans-serif;fill:#111}.m{font-fam
 <line x1="130" y1="160" x2="130" y2="210" stroke="#111" stroke-width="2"/>
 <text x="95" y="192" text-anchor="middle" font-size="18" class="m">OP_2</text>
 <text x="245" y="192" text-anchor="middle" font-size="18" class="m">root (32 bytes)</text>
-<path d="M360 185H520" stroke="#111" stroke-width="2.5" stroke-dasharray="6 5"/>
-<path d="M512 179L522 185L512 191" fill="none" stroke="#111" stroke-width="2.5"/>
+<path d="M360 185H592" stroke="#111" stroke-width="2.5" stroke-dasharray="6 5"/>
+<path d="M584 179L594 185L584 191" fill="none" stroke="#111" stroke-width="2.5"/>
 
 <!-- tree -->
-<circle cx="600" cy="185" r="24" fill="#111"/><text x="600" y="191" text-anchor="middle" font-size="15" font-weight="700" fill="#fff" style="fill:#fff">root</text>
-<path d="M600 209V230M380 230H820M380 230V256M820 230V256" stroke="#111" stroke-width="3" fill="none"/>
-<circle cx="380" cy="270" r="14" fill="#fff" stroke="#111" stroke-width="3"/>
-<circle cx="820" cy="270" r="14" fill="#fff" stroke="#bbb" stroke-width="3"/>
-<path d="M380 284V300M240 300H520M240 300V322M520 300V322" stroke="#111" stroke-width="3" fill="none"/>
-<path d="M820 284V300M700 300H960M700 300V322M960 300V322" stroke="#bbb" stroke-width="3" fill="none"/>
-<text x="852" y="276" font-size="15" fill="#888" style="fill:#888">hash only</text>
+<circle cx="630" cy="185" r="24" fill="#111"/><text x="630" y="191" text-anchor="middle" font-size="15" font-weight="700" fill="#fff" style="fill:#fff">root</text>
+<path d="M630 209V230M370 230H890M370 230V256M890 230V256" stroke="#111" stroke-width="3" fill="none"/>
+<circle cx="370" cy="270" r="14" fill="#fff" stroke="#111" stroke-width="3"/>
+<circle cx="890" cy="270" r="14" fill="#fff" stroke="#bbb" stroke-width="3"/>
+<path d="M370 284V300M240 300H500M240 300V322M500 300V322" stroke="#111" stroke-width="3" fill="none"/>
+<path d="M890 284V300M760 300H1020M760 300V322M1020 300V322" stroke="#bbb" stroke-width="3" fill="none"/>
+<text x="922" y="276" font-size="15" fill="#888" style="fill:#888">hash only</text>
 
 <!-- leaves -->
 <g font-size="15" font-weight="700" text-anchor="middle">
-<!-- leaf A: revealed -->
-<rect x="140" y="322" width="200" height="150" rx="10" fill="#fff" stroke="#111" stroke-width="4"/>
-<text x="240" y="346" font-size="16">Leaf A · spent</text>
-<rect x="160" y="358" width="160" height="32" rx="16" fill="#fff" stroke="#111" stroke-width="2" stroke-dasharray="5 4"/><text x="240" y="379">void secp256k1</text>
-<rect x="160" y="398" width="160" height="32" rx="16" fill="#e6007e"/><text x="240" y="419" fill="#fff" style="fill:#fff">secp256k1</text>
-<text x="240" y="458" font-size="14" font-weight="400" fill="#555" style="fill:#555">everyday</text>
-<!-- leaf B -->
-<rect x="420" y="322" width="200" height="150" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
-<text x="520" y="346" font-size="16" fill="#777" style="fill:#777">Leaf B · hidden</text>
-<rect x="440" y="358" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/><text x="520" y="379" fill="#555" style="fill:#555">SHRINCS</text>
-<rect x="440" y="398" width="160" height="32" rx="16" fill="#e6007e" opacity=".45"/><text x="520" y="419" fill="#555" style="fill:#555">secp256k1</text>
-<text x="520" y="458" font-size="14" font-weight="400" fill="#777" style="fill:#777">double</text>
-<!-- leaf C -->
-<rect x="600" y="322" width="200" height="150" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5" transform="translate(40 0)"/>
-<text x="740" y="346" font-size="16" fill="#777" style="fill:#777">Leaf C · hidden</text>
-<rect x="660" y="358" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/><text x="740" y="379" fill="#555" style="fill:#555">SHRINCS</text>
-<rect x="660" y="398" width="160" height="32" rx="16" fill="#ffd200" opacity=".55"/><text x="740" y="419" fill="#555" style="fill:#555">P-521</text>
-<text x="740" y="458" font-size="14" font-weight="400" fill="#777" style="fill:#777">double</text>
-<!-- leaf D -->
-<rect x="860" y="322" width="200" height="150" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
-<text x="960" y="346" font-size="16" fill="#777" style="fill:#777">Leaf D · hidden</text>
-<rect x="880" y="358" width="160" height="28" rx="14" fill="#00aeef" opacity=".45"/><text x="960" y="377" fill="#555" style="fill:#555">SHRINCS</text>
-<rect x="880" y="392" width="160" height="28" rx="14" fill="#ffd200" opacity=".55"/><text x="960" y="411" fill="#555" style="fill:#555">P-521</text>
-<rect x="880" y="426" width="160" height="28" rx="14" fill="#e6007e" opacity=".45"/><text x="960" y="445" fill="#555" style="fill:#555">secp256k1</text>
+<rect x="140" y="322" width="200" height="198" rx="10" fill="#fff" stroke="#111" stroke-width="4"/>
+<text x="240" y="348" font-size="16" fill="#111" style="fill:#111">Leaf A · spent</text>
+<rect x="160" y="362" width="160" height="32" rx="16" fill="#fff" stroke="#111" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="240" y="383" fill="#111" style="fill:#111">void secp256k1</text>
+<rect x="160" y="402" width="160" height="32" rx="16" fill="#e6007e"/>
+<text x="240" y="423" fill="#fff" style="fill:#fff">secp256k1</text>
+<text x="240" y="504" font-size="15" font-weight="400" fill="#555" style="fill:#555">everyday</text>
+<rect x="400" y="322" width="200" height="198" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
+<text x="500" y="348" font-size="16" fill="#777" style="fill:#777">Leaf B · hidden</text>
+<rect x="420" y="362" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/>
+<text x="500" y="383" fill="#555" style="fill:#555">SHRINCS</text>
+<rect x="420" y="402" width="160" height="32" rx="16" fill="#e6007e" opacity=".45"/>
+<text x="500" y="423" fill="#555" style="fill:#555">secp256k1</text>
+<text x="500" y="504" font-size="15" font-weight="400" fill="#777" style="fill:#777">double</text>
+<rect x="660" y="322" width="200" height="198" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
+<text x="760" y="348" font-size="16" fill="#777" style="fill:#777">Leaf C · hidden</text>
+<rect x="680" y="362" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/>
+<text x="760" y="383" fill="#555" style="fill:#555">SHRINCS</text>
+<rect x="680" y="402" width="160" height="32" rx="16" fill="#ffd200" opacity=".55"/>
+<text x="760" y="423" fill="#555" style="fill:#555">P-521</text>
+<text x="760" y="504" font-size="15" font-weight="400" fill="#777" style="fill:#777">double</text>
+<rect x="920" y="322" width="200" height="198" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
+<text x="1020" y="348" font-size="16" fill="#777" style="fill:#777">Leaf D · hidden</text>
+<rect x="940" y="362" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/>
+<text x="1020" y="383" fill="#555" style="fill:#555">SHRINCS</text>
+<rect x="940" y="402" width="160" height="32" rx="16" fill="#ffd200" opacity=".55"/>
+<text x="1020" y="423" fill="#555" style="fill:#555">P-521</text>
+<rect x="940" y="442" width="160" height="32" rx="16" fill="#e6007e" opacity=".45"/>
+<text x="1020" y="463" fill="#555" style="fill:#555">secp256k1</text>
+<text x="1020" y="504" font-size="15" font-weight="400" fill="#777" style="fill:#777">triple</text>
 </g>
-<path d="M700 300V322" stroke="#bbb" stroke-width="3"/>
-<text x="960" y="492" font-size="14" text-anchor="middle" fill="#777" style="fill:#777">triple</text>
-
 <!-- spend -->
-<text x="60" y="510" font-size="15" font-weight="700" fill="#555" style="fill:#555">TO SPEND LEAF A, THE WITNESS CARRIES</text>
+<text x="60" y="548" font-size="15" font-weight="700" fill="#555" style="fill:#555">TO SPEND LEAF A, THE WITNESS CARRIES</text>
 <g font-size="16" text-anchor="middle">
-<rect x="60" y="520" width="250" height="44" rx="6" fill="#fff" stroke="#e6007e" stroke-width="2.5"/><text x="185" y="548">secp256k1 signature</text>
-<rect x="318" y="520" width="200" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="418" y="548">leaf A itself</text>
-<rect x="526" y="520" width="380" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="716" y="548">2 sibling hashes, to rebuild the root</text>
+<rect x="60" y="557" width="250" height="44" rx="6" fill="#fff" stroke="#e6007e" stroke-width="2.5"/><text x="185" y="585">secp256k1 signature</text>
+<rect x="318" y="557" width="200" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="418" y="585">leaf A itself</text>
+<rect x="526" y="557" width="380" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="716" y="585">2 sibling hashes, to rebuild the root</text>
 </g>
-<text x="930" y="540" font-size="16" fill="#555" style="fill:#555">Leaves B, C, D never</text>
-<text x="930" y="562" font-size="16" fill="#555" style="fill:#555">appear on chain.</text>
+<text x="930" y="575" font-size="16" fill="#555" style="fill:#555">Leaves B, C, D never</text>
+<text x="930" y="597" font-size="16" fill="#555" style="fill:#555">appear on chain.</text>
 
-<line x1="60" y1="602" x2="1140" y2="602" stroke="#111" stroke-width="1"/>
-<text x="60" y="638" font-size="17" fill="#444" style="fill:#444">Conditions in a leaf must all hold. Any one leaf spends. Dashed = optional void switch. <tspan font-weight="700" fill="#111" style="fill:#111">Ladder Leaf</tspan></text>
-<text x="1140" y="638" text-anchor="end" font-size="17" font-weight="700">Defenwycke</text>
+<line x1="60" y1="624" x2="1140" y2="624" stroke="#111" stroke-width="1"/>
+<text x="60" y="655" font-size="17" fill="#444" style="fill:#444">Conditions in a leaf must all hold. Any one leaf spends. Dashed = optional void switch. <tspan font-weight="700" fill="#111" style="fill:#111">Ladder Leaf</tspan></text>
+<text x="1140" y="655" text-anchor="end" font-size="17" font-weight="700">Defenwycke</text>
 </svg>
 </body></html>
