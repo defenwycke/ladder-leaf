@@ -177,3 +177,16 @@ What this means for us:
   283->291 (1 input), 511->350 (2), 1198->529 (5), 2341->827 (10, -64.7%); stateless 1562->1570,
   3070->1630, 7594->1808, 15134->2106 (10, -86.1%). Each extra batched input: 59.6 vB.
 - Design sheet (A4): `ladder_leaf_a4.html`, published as an artifact.
+- 11.12.2026 **decided: no on-chain trip proof.** Built and tested on branch `shelf/trip-proof`
+  (a key-path spend of a P2TR canary under a NUMS key retires secp256k1 100 blocks later). Dropped
+  because a party able to break secp256k1 gains more by quietly taking outputs whose keys are already
+  on chain, so the canary only fires for an honest breaker. Retirement is by soft fork (versionbits).
+  Coins are safe without any retirement if they hold a PQ or hybrid rung.
+- 11.12.2026 **design rule found by testing: retirement is not a pure tightening.** It closes the
+  inverted `SCHEME_LIVE` contact, so rescue rungs become spendable. Two consequences:
+  1. Every retirement trigger must be defined in fork 1 (a reserved versionbits deployment per
+     scheme). A trigger added by a later soft fork would be a hard fork for inverted contacts.
+  2. Mempool checks must use the next block's Ladder rules, not the tip's (fixed; the functional test
+     now spends a rescue rung in the exact activation block).
+  Open: transactions accepted under retired rules stay in the mempool if a reorg un-retires (and the
+  reverse); a full design needs a mempool re-check when the Ladder flags change.

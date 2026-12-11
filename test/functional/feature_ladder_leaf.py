@@ -299,8 +299,17 @@ class LadderLeafTest(BitcoinTestFramework):
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
 
         self.log.info("Mine through signalling until both deployments are active")
-        while self.status("ladder_retire_secp256k1") != "active":
+        boundary = self.rung_coin()
+        self.fund([boundary])
+        tx_c = self.spend_rung(boundary, "C")
+        while self.status("ladder_retire_secp256k1") != "locked_in":
             self.generate(node, 144)
+        # status_next is the state for the block after the tip, the one the mempool checks against.
+        while node.getdeploymentinfo()['deployments']['ladder_retire_secp256k1']['bip9']['status_next'] != "active":
+            self.reject(tx_c, "Ladder SCHEME_LIVE contact is open")
+            self.generate(node, 1)
+        # The first retired block: the mempool takes the rescue rung for it (not the tip's rules).
+        self.accept(tx_c)
         assert_equal(self.status("ladder_template"), "active")
         self.log.info(f"  active at height {node.getdeploymentinfo()['deployments']['ladder_retire_secp256k1']['height']}")
 
