@@ -40,7 +40,8 @@ li{margin-bottom:4px;text-align:justify}
 .bar:hover rect.v{fill:#000}
 @media(max-width:600px){.page{padding:24px 16px 40px}.abstract{margin:0 0 8px}.title{font-size:23px}}
 @page{size:A4;margin:16mm 15mm}
-@media print{.page{max-width:none;padding:0}img{max-height:120mm;width:auto;max-width:100%}figure,table{break-inside:avoid}h2{break-after:avoid}}
+.url{word-break:break-all}
+@media print{body{font-size:13.5px}.page{max-width:none;padding:0}.abstract{font-size:13px}figure img{width:auto!important;height:auto;max-width:100%;max-height:85mm;display:block;margin:0 auto}figure svg{max-height:110mm}figcaption{font-size:12.5px}td,th{font-size:12.5px}.scroll{overflow:visible}figure,table,.scroll,.grammar,div[style*="border"],li,figcaption{break-inside:avoid}h2,h3,caption{break-after:avoid}p,li{orphans:3;widows:3}}
 </style>
 </head>
 <body>
@@ -51,7 +52,7 @@ li{margin-bottom:4px;text-align:justify}
 <p class="date">Draft, 11 December 2026</p>
 
 <div class="abstract"><b>Abstract</b>
-Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The void contact is offered as an optional add-on to the proposal: the rest of Ladder Leaf stands without it. P-521, the Core design's second curve, is supported but measured too expensive to verify for ordinary use. The design is built on a Bitcoin Core v32.1 fork, published at github.com/defenwycke/ladder-leaf, and every size below is measured on regtest.</div>
+Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The void contact is offered as an optional add-on to the proposal: the rest of Ladder Leaf stands without it. P-521, the Core design's second curve, is supported but measured too expensive to verify for ordinary use. The design is built on a Bitcoin Core v32.1 fork, published at <span class="url">github.com/defenwycke/ladder-leaf</span>, and every size below is measured on regtest.</div>
 
 <div style="border:1px solid #bbb;background:#fafafa;padding:10px 16px;margin:18px 0 6px">
 <p style="margin:0 0 6px"><b>In plain terms.</b></p>
@@ -438,7 +439,7 @@ signed = TaggedHash("LadderTree/Root", d ‖ node_d)</div>
           ‖ SHA256(bitmap) ‖ SHA256(leaf hashes of the covered inputs, in order))</div>
 <p>The sha_* fields are those of BIP 341. <b>Transaction rule:</b> after every input has run, each claim (batch or tree) must match exactly one signature for its key id in the same transaction, a batch claim's own bit must be set in that signature's bitmap, and no key id may be signed twice. Batch inputs and Ladder spends carry no annex.</p>
 <p><b>Deployments.</b> The prototype defines one versionbits deployment per void flag (secp256k1, SHRINCS, P-521), never active by default. P2MR and the leaf version have no deployment: they are enforced on regtest only, and on every other network their spends are non-standard. Mainnet parameters are left open.</p>
-<p><b>Test vectors.</b> The prototype repository (github.com/defenwycke/ladder-leaf) holds SHRINCS vectors from the BIP reference, 34 P-521 vectors from a Python reference that agrees with SHRINCSnet's 64, the unit tests, four fuzz targets, a randomised functional test over compiled policies and a Lightning channel test.</p>
+<p><b>Test vectors.</b> The prototype repository (<span class="url">github.com/defenwycke/ladder-leaf</span>) holds SHRINCS vectors from the BIP reference, 34 P-521 vectors from a Python reference that agrees with SHRINCSnet's 64, the unit tests, four fuzz targets, a randomised functional test over compiled policies and a Lightning channel test.</p>
 
 <h2>Appendix B. Size of the change</h2>
 <div class="scroll"><table>
