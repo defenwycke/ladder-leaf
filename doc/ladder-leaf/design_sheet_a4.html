@@ -335,7 +335,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </figure>
 
 
-<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,030 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
+<p>For scale, Taproot (BIP 340–342) added about 1,624 lines on its consensus side: 774 in Bitcoin Core's merge #19953 plus 850 in libsecp256k1's schnorrsig and extrakeys modules, counted from the repositories' history. Ladder Leaf's consensus side is about 2,031 lines (Appendix B), including P2MR itself, a post-quantum signature scheme and P-521. The comparison is for scale only, not like for like. The multi condition measured: a 2-of-3 spend with Schnorr and SHRINCS signatures is 309 vB; with Schnorr and P-521 it is refused as over budget at weight 1,500.</p>
 
 <h2><span class="no">5</span>Open problems and proposed answers</h2>
 <ol>
@@ -446,7 +446,7 @@ signed = TaggedHash("LadderTree/Root", d ‖ node_d)</div>
 <caption><b>Table 4.</b> Lines added to Bitcoin Core v32.1, measured from the prototype's history.</caption>
 <thead><tr><th>Part</th><th class="n">Lines</th></tr></thead>
 <tbody>
-<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">1,628</td></tr>
+<tr><td>Consensus: P2MR, leaf rules, batching, tree mode, void flags, P-521 verifier</td><td class="n">1,629</td></tr>
 <tr><td>Consensus: SHRINCS verifier</td><td class="n">402</td></tr>
 <tr><td>Relay policy, P2MR addresses and RPCs</td><td class="n">452</td></tr>
 <tr><td>Wallet tooling: policy language, RPC, SHRINCS signer</td><td class="n">948</td></tr>
