@@ -311,11 +311,11 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <figcaption><b>Figure 10.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
 </figure>
 
-<h2><span class="no">5</span>Open problems</h2>
+<h2><span class="no">5</span>Open problems and proposed answers</h2>
 <ol>
-<li><b>Pricing P-521.</b> One check costs about 13.5 Schnorr checks but brings only 132 witness bytes of budget. The prototype's weight is a placeholder.</li>
-<li><b>Lightning.</b> 483 HTLC signatures with SHRINCS come to about 412 KB per update, above the 65 KB message limit.</li>
-<li><b>SHRINCS state.</b> A stateful key must never sign twice at one position; restoring an old backup can leak the key.</li>
+<li><b>Pricing P-521.</b> One check costs about 13.5 Schnorr checks but brings only 132 witness bytes of budget. In a hybrid leaf the SHRINCS signature's bytes cover a fair price; a P-521-only leaf does not. Proposed: a fair weight per check plus a per-block cap on P-521 checks, set after measuring an optimised verifier (P-521's prime is a Mersenne prime, so its arithmetic can be made much faster than the prototype's).</li>
+<li><b>Lightning.</b> 483 HTLC signatures with SHRINCS come to about 412 KB per update, above the 65 KB message limit. Proposed: one signature over a Merkle root of all the HTLC transactions' signature hashes, each HTLC transaction carrying that signature and its inclusion path (about 288 B). An update then carries one signature; the extra bytes reach the chain only on a force-close. Fallback: a lower HTLC limit for post-quantum channels.</li>
+<li><b>SHRINCS state.</b> A stateful key must never sign twice at one position; restoring an old backup could do that. Proposed wallet rule: after any restore, or whenever the counter is in doubt, sign with the stateless path until state is re-established from the signer or the chain. A restore then costs fees, never the key. In Lightning the commitment number is the counter.</li>
 </ol>
 
 <h2>References</h2>
