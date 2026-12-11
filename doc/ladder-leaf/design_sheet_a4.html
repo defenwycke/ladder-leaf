@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ladder Leaf design sheet</title>
 <style>
-:root{color-scheme:light;--ink:#111;--mute:#555;--faint:#9a9a9a;--rule:#111;--line:#bbb;--ecc:#b4441a;--pq:#1f56b8}
+:root{color-scheme:light;--ink:#111;--mute:#555;--faint:#9a9a9a;--rule:#111;--line:#bbb;--ecc:#e6007e;--pq:#0087bd;--p521:#c29a00}
 *{box-sizing:border-box}
 html,body{background:#fff}
 body{margin:0;color:var(--ink);font:16px/1.5 "Latin Modern Roman","CMU Serif","Computer Modern Serif","Iowan Old Style",Georgia,"Times New Roman",serif;overflow-x:clip}
@@ -131,7 +131,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </g>
 <g font-size="13" font-weight="700"><text x="12" y="64">A</text><text x="12" y="134">B</text><text x="12" y="204">C</text><text x="12" y="272">D</text></g>
 </svg>
-<figcaption><b>Figure 2.</b> One output as a ladder diagram. Each rung is a leaf; the output is spendable if any rung conducts. Contacts on a rung are in series: every condition must hold. A signature condition is a normally open contact (closes when a valid signature is given). The void contact on rung A is normally closed (struck through): it conducts until secp256k1 is flagged. Orange marks an elliptic-curve key, blue a hash-based one.</figcaption>
+<figcaption><b>Figure 2.</b> One output as a ladder diagram. Each rung is a leaf; the output is spendable if any rung conducts. Contacts on a rung are in series: every condition must hold. A signature condition is a normally open contact (closes when a valid signature is given). The void contact on rung A is normally closed (struck through): it conducts until secp256k1 is flagged. Magenta marks a secp256k1 key, yellow a P-521 key, cyan a SHRINCS (hash-based) key.</figcaption>
 </figure>
 
 <figure>
@@ -208,8 +208,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <path d="M313 41Q308 52 313 63M337 41Q342 52 337 63" stroke="#111" stroke-width="1.4" fill="none"/>
 <path d="M92 41V63M114 41V63" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
 <text x="103" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
-<path d="M220 41V63M242 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
-<text x="231" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">P-521</text>
+<path d="M220 41V63M242 41V63" stroke="var(--p521)" style="stroke:var(--p521)" stroke-width="1.8" fill="none"/>
+<text x="231" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--p521)" style="fill:var(--p521)">P-521</text>
 <text x="0" y="102" font-size="11" class="m" fill="#555" style="fill:#555">and(pk(Q),pk(P))</text>
 </g>
 <g transform="translate(5 130)">
@@ -219,8 +219,8 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <path d="M318 41Q313 52 318 63M342 41Q347 52 342 63" stroke="#111" stroke-width="1.4" fill="none"/>
 <path d="M72 41V63M94 41V63" stroke="var(--pq)" style="stroke:var(--pq)" stroke-width="1.8" fill="none"/>
 <text x="83" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--pq)" style="fill:var(--pq)">SHRINCS</text>
-<path d="M159 41V63M181 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
-<text x="170" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">P-521</text>
+<path d="M159 41V63M181 41V63" stroke="var(--p521)" style="stroke:var(--p521)" stroke-width="1.8" fill="none"/>
+<text x="170" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--p521)" style="fill:var(--p521)">P-521</text>
 <path d="M245 41V63M267 41V63" stroke="var(--ecc)" style="stroke:var(--ecc)" stroke-width="1.8" fill="none"/>
 <text x="256" y="78" font-size="11.5" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">Schnorr</text>
 <text x="0" y="102" font-size="11" class="m" fill="#555" style="fill:#555">and(pk(Q),pk(P),pk(A))</text>
@@ -244,6 +244,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <text x="0" y="152" font-size="11" class="m" fill="#555" style="fill:#555">or(and(void(secp256k1),pk(A)), and(pk(Q),pk(A)))</text>
 </g>
 </svg>
+
 
 
 
