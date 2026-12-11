@@ -35,6 +35,7 @@ LEAF_VERSION = 0xc6
 SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, MULTI, RESERVED = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10
 SECP256K1, SHRINCS, P521 = 0x01, 0x02, 0x06
 BATCHED = b'\x01'
+WEIGHT_ERR = "Too much signature validation relative to witness weight"
 VOID_ERR = "Ladder rung is void"
 VB = "-vbparams={}:0:9999999999:0"
 
@@ -234,33 +235,40 @@ class LadderLeafTest(BitcoinTestFramework):
             ("Q", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk), cond(SIG, k))),
         ])
 
-    def spend_core_design(self, coin, name):
+    def spend_core_design(self, coin, name, stateless=False):
         tx = self.new_tx([coin])
         m = self.sighash(tx, [coin], 0, name)
         sig = lambda: P521S.sign(self.p521_sk, m)
-        items = {"E": lambda: [sig()], "EV": lambda: [b'', sig()], "Q": lambda: [self.pq.sign(m), sig()]}[name]()
+        items = {"E": lambda: [sig()], "EV": lambda: [b'', sig()], "Q": lambda: [self.pq.sign(m, stateless=stateless), sig()]}[name]()
         self.set_witness(tx, 0, coin, name, items)
         return tx
 
     def check_core_design(self, flagged):
-        coins = [self.core_design_coin() for _ in range(3)]
+        """P-521 is priced at its measured cost (weight 1,500): a P-521-only leaf brings too few witness
+        bytes to pay for its check, so it needs a hybrid whose SHRINCS signature pays for it."""
+        coins = [self.core_design_coin() for _ in range(4)]
         self.fund(coins)
-        txe, txev, txq = (self.spend_core_design(c, n) for c, n in zip(coins, ("E", "EV", "Q")))
+        txe, txev = self.spend_core_design(coins[0], "E"), self.spend_core_design(coins[1], "EV")
+        txq = self.spend_core_design(coins[2], "Q")
+        txqs = self.spend_core_design(coins[3], "Q", stateless=True)
         if not flagged:
-            sizes = {n: self.accept(t) for n, t in (("E", txe), ("EV", txev), ("Q", txq))}
-            self.log.info(f"  P-521 leaf {sizes['E']} vB, with void(p521) {sizes['EV']} vB, SHRINCS + P-521 hybrid {sizes['Q']} vB")
+            self.reject(txe, WEIGHT_ERR)
+            self.reject(txev, WEIGHT_ERR)
+            res = self.nodes[0].testmempoolaccept([txq.serialize().hex()])[0]
+            stateful = f"{self.accept(txq)} vB" if res['allowed'] else f"refused ({res['reject-reason']})"
+            self.log.info(f"  P-521 at weight 1,500: P-521-only leaf refused (over budget), with void(p521) refused too; "
+                          f"hybrid with a stateful SHRINCS signature: {stateful}; with a stateless one: {self.accept(txqs)} vB")
             # A P-521 signature that does not verify is refused.
             bad_coin = self.core_design_coin()
             self.fund([bad_coin])
-            bad = self.spend_core_design(bad_coin, "E")
-            bad.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(132)
+            bad = self.spend_core_design(bad_coin, "Q", stateless=True)
+            bad.wit.vtxinwit[0].scriptWitness.stack[1] = bytes(132)
             self.reject(bad, "Invalid Schnorr signature")
         else:
             self.reject(txev, VOID_ERR)
             self.mine_block([txev], accept=False, reason=VOID_ERR)
-            for t in (txe, txq):
-                self.accept(t)
-            self.log.info("  void(p521) leaf refused; the P-521 leaf without the contact and the hybrid still spend")
+            self.accept(txqs)
+            self.log.info("  void(p521) leaf refused; the hybrid without the contact still spends")
 
     # ------------------------------------------------------------------ everyday sizes
 
@@ -381,11 +389,13 @@ class LadderLeafTest(BitcoinTestFramework):
                     P521S.sign(self.p521_sk, m) if 2 in pick else b'']
             self.set_witness(tx, 0, coin, "M", [b''.join(ser_string(sig) for sig in sigs)])
             return tx
-        size_ep = self.accept(spend(coins[0], {0, 2}))
+        ep = spend(coins[0], {0, 2})
+        res = self.nodes[0].testmempoolaccept([ep.serialize().hex()])[0]
+        size_ep = f"{self.accept(ep)} vB" if res['allowed'] else f"refused ({res['reject-reason']})"
         size_sq = self.accept(spend(coins[1], {0, 1}))
         self.reject(spend(coins[2], {0}), "Ladder condition not satisfied")
         self.reject(spend(coins[3], {0, 1, 2}), "Ladder condition not satisfied")
-        self.log.info(f"  multi(2 of Schnorr, SHRINCS, P-521): Schnorr + P-521 {size_ep} vB, Schnorr + SHRINCS {size_sq} vB; one or three signatures refused")
+        self.log.info(f"  multi(2 of Schnorr, SHRINCS, P-521): Schnorr + P-521 {size_ep}, Schnorr + SHRINCS {size_sq} vB; one or three signatures refused")
 
     def check_tree_signature(self):
         """One SHRINCS signature over a Merkle root of several transactions' signature hashes

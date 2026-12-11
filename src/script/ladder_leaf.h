@@ -93,10 +93,9 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
 //! With SHA-NI the same checks take 14.6 us and 99.3 us.
 inline constexpr int64_t WEIGHT_SCHNORR = 50;
 inline constexpr int64_t WEIGHT_SHRINCS_STATEFUL = VALIDATION_WEIGHT_PER_SHRINCS_STATEFUL;
-//! P-521 Schnorr: PROVISIONAL. Measured (same laptop): this verifier 1,323 us, OpenSSL's tuned
-//! P-521 427 us, i.e. ~13.5 Schnorr checks (a weight of ~676). That does not fit a budget of witness
-//! bytes + 50 (a P-521 leaf has ~250), so 200 is a placeholder that fits; how to price P-521 is open.
-inline constexpr int64_t WEIGHT_P521 = 200;
+//! P-521 Schnorr, priced at this verifier's measured cost: 1,002 us against 33 us for BIP 340 on one
+//! laptop, about 30 Schnorr checks. A verifier at OpenSSL's speed (427 us) would justify about 650.
+inline constexpr int64_t WEIGHT_P521 = 1500;
 inline constexpr int64_t WEIGHT_SHRINCS_STATELESS = VALIDATION_WEIGHT_PER_SHRINCS_STATELESS;
 //! The weight for a SHRINCS signature, from its indicator byte.
 inline int64_t ShrincsWeight(uint8_t indicator) { return indicator == 255 ? WEIGHT_SHRINCS_STATELESS : WEIGHT_SHRINCS_STATEFUL; }
