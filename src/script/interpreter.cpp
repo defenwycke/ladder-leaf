@@ -2320,8 +2320,8 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
         }
         execdata.m_tapleaf_hash_init = true;
-        // Depth-zero trees are anyone-can-spend: script execution is skipped.
-        if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
+        // BIP 360 v0.13.0: depth-zero trees execute their leaf like any other (v0.12.0 had made them
+        // anyone-can-spend). Wallet and relay policy may still discourage them.
         if ((control[0] & TAPROOT_LEAF_MASK) == ladder::LEAF_VERSION && (flags & SCRIPT_VERIFY_LADDER_LEAF)) {
             // Ladder Leaf (PROTOTYPE): a rung of typed conditions, one witness item per condition.
             return ladder::ExecuteLeaf(stack, script, flags, checker, execdata, ::GetSerializeSize(witness.stack), serror);

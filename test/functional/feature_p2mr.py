@@ -200,17 +200,15 @@ class P2MRTest(BitcoinTestFramework):
             assert txid in self.nodes[0].getblock(self.nodes[0].getbestblockhash())['tx']
 
     def test_depth_zero(self, checksig):
-        self.log.info("Depth-zero trees are anyone-can-spend, and the RPC refuses to build one")
+        self.log.info("Depth-zero trees execute their leaf (BIP 360 v0.13.0), and the RPC refuses to build one")
         script = checksig[0]
         spk = CScript([OP_2, tapleaf_hash(script)])
         funded = self.fund(spk)
         tx = self.spend_tx(funded)
-        # No signature: revealing the committed leaf script is enough, and
-        # extra stack items are ignored because the script is never executed.
+        # No signature: under v0.12.0 revealing the leaf was enough; v0.13.0 runs the script.
         tx.wit.vtxinwit[0].scriptWitness.stack = [b'\xde\xad', script, bytes([CONTROL_BYTE])]
-        txid = self.nodes[0].sendrawtransaction(tx.serialize().hex())
-        self.generate(self.wallet, 1)
-        assert txid in self.nodes[0].getblock(self.nodes[0].getbestblockhash())['tx']
+        assert_raises_rpc_error(-26, "mempool-script-verify-flag-failed",
+                                self.nodes[0].sendrawtransaction, tx.serialize().hex())
 
         # A different script does not satisfy the commitment.
         funded2 = self.fund(spk)

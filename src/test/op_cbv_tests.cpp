@@ -78,7 +78,7 @@ struct PQKey {
 };
 
 //! A P2MR output with the leaf <batch key> OP_CHECKSIG_PQ and a per-address blinding sibling
-//! (a depth-zero P2MR tree would be anyone-can-spend).
+//! (BIP 360 v0.12.0 made depth-zero trees anyone-can-spend; v0.13.0 runs them).
 struct Output {
     CScript leaf;
     uint256 leaf_hash, blind;

@@ -112,7 +112,7 @@ FUZZ_TARGET(op_cbv_script)
     const uint256 leaf_hash = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, leaf);
 
     // Witness: fuzzed elements (including PQ-signature-sized ones), the leaf, and a control block
-    // with one sibling so the script actually executes (depth-zero trees skip execution).
+    // with one sibling (BIP 360 v0.12.0 skipped depth-zero leaves; kept for coverage of the path).
     std::vector<std::vector<unsigned char>> stack;
     const size_t n_wit = fdp.ConsumeIntegralInRange<size_t>(0, 4);
     for (size_t i = 0; i < n_wit; ++i) {

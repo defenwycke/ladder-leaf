@@ -256,6 +256,12 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
                 TransactionSignatureChecker(&tx, idx, spent[idx].nValue, txdata,
                                             MissingDataBehavior::ASSERT_FAIL),
                 &serror)};
+            // BIP 360 v0.13.0 executes depth-zero leaves: the old (v0.12.0) unsigned spend of a
+            // single-leaf <key> OP_CHECKSIG tree must now fail.
+            if (in["intermediary"]["controlBlock"].get_str().size() == 2 && in["given"]["privkey"].isNull()) {
+                BOOST_CHECK_MESSAGE(!ok, "depth-zero leaf spent without running its script");
+                continue;
+            }
             BOOST_CHECK_MESSAGE(ok, "group " + util::ToString(gi) + " input " +
                                         util::ToString(idx) + ": " +
                                         ScriptErrorString(serror));

@@ -183,7 +183,7 @@
        "c1"
       ]
      },
-     "comment": "p2mr_single_leaf_script_tree: depth-0, script execution is skipped, no signature; anyone who knows the leaf script can spend (v0.12.0 rule)"
+     "comment": "p2mr_single_leaf_script_tree: depth-0, no signature: valid under v0.12.0 (anyone-can-spend), INVALID under v0.13.0, which executes the leaf; the unit test expects failure"
     },
     {
      "given": {
