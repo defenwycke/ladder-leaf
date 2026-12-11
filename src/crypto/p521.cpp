@@ -134,12 +134,9 @@ Fe FSub(const Fe& a, const Fe& b)
 
 Fe Neg(const Fe& b) { return FSub(Fe{}, b); }
 
-Fe Mul(const Fe& a, const Fe& b)
+//! Reduce a 17-limb product (limbs of weight 2^(58k)) modulo p = 2^521 - 1.
+Fe Reduce(std::array<u128, 17>& c)
 {
-    std::array<u128, 17> c{};
-    for (int i = 0; i < 9; ++i) {
-        for (int j = 0; j < 9; ++j) c[i + j] += u128{a.v[i]} * b.v[j];
-    }
     // Limb k >= 9 has weight 2^(58k) = 2^(58(k-9)) * 2^522 = 2 * 2^(58(k-9)) (mod p).
     for (int k = 0; k < 8; ++k) c[k] += 2 * c[k + 9];
     Fe r;
@@ -162,7 +159,26 @@ Fe Mul(const Fe& a, const Fe& b)
     return r;
 }
 
-Fe Sqr(const Fe& a) { return Mul(a, a); }
+Fe Mul(const Fe& a, const Fe& b)
+{
+    std::array<u128, 17> c{};
+    for (int i = 0; i < 9; ++i) {
+        for (int j = 0; j < 9; ++j) c[i + j] += u128{a.v[i]} * b.v[j];
+    }
+    return Reduce(c);
+}
+
+//! a^2 with 45 limb products instead of 81: each cross product once, doubled.
+Fe Sqr(const Fe& a)
+{
+    std::array<u128, 17> c{};
+    for (int i = 0; i < 9; ++i) {
+        c[2 * i] += u128{a.v[i]} * a.v[i];
+        const uint64_t a2{2 * a.v[i]};
+        for (int j = i + 1; j < 9; ++j) c[i + j] += u128{a2} * a.v[j];
+    }
+    return Reduce(c);
+}
 
 Num Small(uint64_t v) { return Num{v, 0, 0, 0, 0, 0, 0, 0, 0}; }
 Fe FeSmall(uint64_t v) { return FeFromNum(Small(v)); }
@@ -220,6 +236,26 @@ Point AddPoints(const Point& p, const Point& q)
     return {x3, y3, z3};
 }
 
+//! 0..15 times p.
+std::array<Point, 16> Table(const Point& p)
+{
+    std::array<Point, 16> t;
+    t[0] = INF;
+    t[1] = p;
+    t[2] = Double(p);
+    for (int i = 3; i < 16; ++i) t[i] = AddPoints(t[i - 1], p);
+    return t;
+}
+
+//! Bits bit..bit+3 of a scalar below 2^521 (limbs above 8 read as zero).
+unsigned Nibble(const Num& n, int bit)
+{
+    const int limb{bit / 64}, off{bit % 64};
+    uint64_t v{limb < 9 ? n[limb] >> off : 0};
+    if (off > 60 && limb + 1 < 9) v |= n[limb + 1] << (64 - off);
+    return unsigned(v & 0xF);
+}
+
 Num FromBytes(std::span<const unsigned char> b) // 66 bytes, big-endian
 {
     Num r{};
@@ -263,16 +299,17 @@ bool VerifySchnorr(std::span<const unsigned char> pubkey, std::span<const unsign
     for (size_t i = 0; i < 64; ++i) e[(63 - i) / 8] |= uint64_t{digest[i]} << (((63 - i) % 8) * 8);
     const Num ne{Sub(N_, e)};
 
-    // R = s*G + (n - e)*P, both scalars in one pass (Shamir's trick).
-    const Point g{FeFromNum(GX), FeFromNum(GY), FeSmall(1)}, pk{x, y, FeSmall(1)};
-    const Point gp{AddPoints(g, pk)};
+    // R = s*G + (n - e)*P, both scalars in one pass with 4-bit windows (Straus): tables of
+    // 0..15 times each point; G's table is built once.
+    static const std::array<Point, 16> g_table{Table({FeFromNum(GX), FeFromNum(GY), FeSmall(1)})};
+    const std::array<Point, 16> p_table{Table({x, y, FeSmall(1)})};
     Point acc{INF};
-    for (int bit = 520; bit >= 0; --bit) {
-        acc = Double(acc);
-        const bool sb{bool((s[bit / 64] >> (bit % 64)) & 1)}, eb{bool((ne[bit / 64] >> (bit % 64)) & 1)};
-        if (sb && eb) acc = AddPoints(acc, gp);
-        else if (sb) acc = AddPoints(acc, g);
-        else if (eb) acc = AddPoints(acc, pk);
+    for (int w = 130; w >= 0; --w) { // 131 windows of 4 bits cover bits 0..523
+        for (int d = 0; d < 4; ++d) acc = Double(acc);
+        const int bit{4 * w};
+        const unsigned sw{Nibble(s, bit)}, ew{Nibble(ne, bit)};
+        if (sw) acc = AddPoints(acc, g_table[sw]);
+        if (ew) acc = AddPoints(acc, p_table[ew]);
     }
     if (IsZero(acc.z)) return false;
     const Fe zi{Inv(acc.z)}, zi2{Sqr(zi)};
