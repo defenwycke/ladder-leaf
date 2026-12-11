@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ladder Leaf: after the secp256k1 flag</title>
+<style>html,body{margin:0;background:#fff}body{width:1200px;height:675px;overflow:hidden}svg{display:block}
+text{font-family:"Inter","Helvetica Neue",Arial,sans-serif;fill:#111}.m{font-family:"DejaVu Sans Mono",Menlo,Consolas,monospace}</style></head>
+<body>
+<svg width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="The same P2MR output after the secp256k1 void flag activates. Leaf A carried the void switch, so it is now off and any spend through it is refused. Leaves B, C and D have no switch and still work. The owner spends leaf B, which needs a SHRINCS signature and a secp256k1 signature; a thief who can forge secp256k1 still cannot forge SHRINCS.">
+<rect width="1200" height="675" fill="#fff"/>
+<text x="60" y="66" font-size="38" font-weight="800">After the secp256k1 void flag activates</text>
+<text x="60" y="100" font-size="20" fill="#555" style="fill:#555">Leaf A had the switch, so it turns off. Leaves without it keep working: the owner now spends leaf B.</text>
+
+<!-- output -->
+<text x="60" y="150" font-size="15" font-weight="700" fill="#555" style="fill:#555">ON CHAIN: THE OUTPUT</text>
+<rect x="60" y="160" width="300" height="50" rx="8" fill="#fff" stroke="#111" stroke-width="2.5"/>
+<line x1="130" y1="160" x2="130" y2="210" stroke="#111" stroke-width="2"/>
+<text x="95" y="192" text-anchor="middle" font-size="18" class="m">OP_2</text>
+<text x="245" y="192" text-anchor="middle" font-size="18" class="m">root (32 bytes)</text>
+<path d="M360 185H592" stroke="#111" stroke-width="2.5" stroke-dasharray="6 5"/>
+<path d="M584 179L594 185L584 191" fill="none" stroke="#111" stroke-width="2.5"/>
+
+<!-- tree -->
+<circle cx="630" cy="185" r="24" fill="#111"/><text x="630" y="191" text-anchor="middle" font-size="15" font-weight="700" fill="#fff" style="fill:#fff">root</text>
+<path d="M630 209V230M370 230H890M370 230V256M890 230V256" stroke="#111" stroke-width="3" fill="none"/>
+<circle cx="370" cy="270" r="14" fill="#fff" stroke="#111" stroke-width="3"/>
+<circle cx="890" cy="270" r="14" fill="#fff" stroke="#bbb" stroke-width="3"/>
+<path d="M370 284V300M240 300H500M240 300V322M500 300V322" stroke="#111" stroke-width="3" fill="none"/>
+<path d="M890 284V300M760 300H1020M760 300V322M1020 300V322" stroke="#bbb" stroke-width="3" fill="none"/>
+<text x="922" y="276" font-size="15" fill="#888" style="fill:#888">hash only</text>
+
+<!-- leaves -->
+<g font-size="15" font-weight="700" text-anchor="middle">
+<rect x="140" y="322" width="200" height="198" rx="10" fill="#fdf0f0" stroke="#c62828" stroke-width="3"/>
+<text x="240" y="348" font-size="16" fill="#c62828" style="fill:#c62828">Leaf A · OFF</text>
+<rect x="160" y="362" width="160" height="32" rx="16" fill="#c62828"/><text x="240" y="383" fill="#fff" style="fill:#fff">void: flagged</text>
+<rect x="160" y="402" width="160" height="32" rx="16" fill="#e6007e" opacity=".45"/><text x="240" y="423" fill="#555" style="fill:#555">secp256k1</text>
+<path d="M160 470L320 470" stroke="#c62828" stroke-width="0"/>
+<text x="240" y="504" font-size="15" font-weight="400" fill="#c62828" style="fill:#c62828">refused by every node</text>
+<rect x="400" y="322" width="200" height="198" rx="10" fill="#fff" stroke="#111" stroke-width="4"/>
+<text x="500" y="348" font-size="16" fill="#111" style="fill:#111">Leaf B · spent</text>
+<rect x="420" y="362" width="160" height="32" rx="16" fill="#00aeef"/><text x="500" y="383" fill="#111" style="fill:#111">SHRINCS</text>
+<rect x="420" y="402" width="160" height="32" rx="16" fill="#e6007e"/><text x="500" y="423" fill="#fff" style="fill:#fff">secp256k1</text>
+<text x="500" y="504" font-size="15" font-weight="400" fill="#555" style="fill:#555">double, no switch</text>
+<rect x="660" y="322" width="200" height="198" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
+<text x="760" y="348" font-size="16" fill="#777" style="fill:#777">Leaf C · hidden</text>
+<rect x="680" y="362" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/><text x="760" y="383" fill="#555" style="fill:#555">SHRINCS</text>
+<rect x="680" y="402" width="160" height="32" rx="16" fill="#ffd200" opacity=".55"/><text x="760" y="423" fill="#555" style="fill:#555">P-521</text>
+<text x="760" y="504" font-size="15" font-weight="400" fill="#777" style="fill:#777">double</text>
+<rect x="920" y="322" width="200" height="198" rx="10" fill="#f6f6f6" stroke="#bbb" stroke-width="2.5"/>
+<text x="1020" y="348" font-size="16" fill="#777" style="fill:#777">Leaf D · hidden</text>
+<rect x="940" y="362" width="160" height="32" rx="16" fill="#00aeef" opacity=".45"/><text x="1020" y="383" fill="#555" style="fill:#555">SHRINCS</text>
+<rect x="940" y="402" width="160" height="32" rx="16" fill="#ffd200" opacity=".55"/><text x="1020" y="423" fill="#555" style="fill:#555">P-521</text>
+<rect x="940" y="442" width="160" height="32" rx="16" fill="#e6007e" opacity=".45"/><text x="1020" y="463" fill="#555" style="fill:#555">secp256k1</text>
+<text x="1020" y="504" font-size="15" font-weight="400" fill="#777" style="fill:#777">triple</text>
+</g>
+<!-- spend -->
+<text x="60" y="548" font-size="15" font-weight="700" fill="#555" style="fill:#555">TO SPEND LEAF B, THE WITNESS CARRIES</text>
+<g font-size="16" text-anchor="middle">
+<rect x="60" y="557" width="210" height="44" rx="6" fill="#fff" stroke="#00aeef" stroke-width="2.5"/><text x="165" y="585">SHRINCS signature</text>
+<rect x="278" y="557" width="210" height="44" rx="6" fill="#fff" stroke="#e6007e" stroke-width="2.5"/><text x="383" y="585">secp256k1 signature</text>
+<rect x="496" y="557" width="140" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="566" y="585">leaf B</text>
+<rect x="644" y="557" width="190" height="44" rx="6" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="739" y="585">2 sibling hashes</text>
+</g>
+<text x="856" y="575" font-size="16" fill="#555" style="fill:#555">A thief who can forge secp256k1</text>
+<text x="856" y="597" font-size="16" fill="#555" style="fill:#555">still cannot forge SHRINCS.</text>
+<line x1="60" y1="624" x2="1140" y2="624" stroke="#111" stroke-width="1"/>
+<text x="60" y="655" font-size="17" fill="#444" style="fill:#444">Only leaves that carried the switch turn off. Nothing else changes. <tspan font-weight="700" fill="#111" style="fill:#111">Ladder Leaf</tspan></text>
+<text x="1140" y="655" text-anchor="end" font-size="17" font-weight="700">Defenwycke</text>
+</svg>
+</body></html>
