@@ -78,6 +78,7 @@ add_executable(fuzz
   netaddress.cpp
   netbase_dns_lookup.cpp
   node_eviction.cpp
+  ladder_leaf.cpp
   op_cbv.cpp
   overflow.cpp
   p2p_handshake.cpp
