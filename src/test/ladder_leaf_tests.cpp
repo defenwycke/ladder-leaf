@@ -13,6 +13,7 @@
 #include <pubkey.h>
 #include <script/interpreter.h>
 #include <script/ladder_leaf.h>
+#include <crypto/shrincs.h>
 #include <script/script.h>
 #include <script/script_error.h>
 #include <test/util/setup_common.h>
@@ -241,6 +242,18 @@ valtype Slots(const std::vector<valtype>& sigs)
         out.insert(out.end(), sig.begin(), sig.end());
     }
     return out;
+}
+
+BOOST_AUTO_TEST_CASE(multi_two_stateless_shrincs_fits)
+{
+    // A Lightning funding output: 2-of-2 SHRINCS keys, both signing stateless. The item is
+    // within the size rule, so it reaches signature checking (and fails there: dummy bytes).
+    valtype payload{2};
+    for (int i = 0; i < 2; ++i) { payload.push_back(ladder::SHRINCS); payload.insert(payload.end(), shrincs::PUBKEY_SIZE, uint8_t(i + 1)); }
+    Spend s{Leaf({Cond(ladder::MULTI, payload)})};
+    valtype item;
+    for (int i = 0; i < 2; ++i) { item.insert(item.end(), {0xfd, uint8_t(5777 & 0xff), uint8_t(5777 >> 8)}); item.insert(item.end(), 5777, 0xff); }
+    CHECK_ERR(s.Run({item}), SCRIPT_ERR_PQ_SIG);
 }
 
 BOOST_AUTO_TEST_CASE(multi_k_of_n)

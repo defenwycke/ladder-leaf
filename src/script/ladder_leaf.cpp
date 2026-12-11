@@ -126,7 +126,10 @@ bool WitnessItemSizeOK(const Condition& c, size_t size)
     case MULTI: {
         // One length-prefixed slot per key, each at most its scheme's largest signature.
         size_t max{0};
-        for (const auto& m : MultiKeys(c.payload)->second) max += 3 + GetScheme(m.scheme)->max_sig_size;
+        // Hold the parsed keys in a local: looping over a member of the temporary would read a
+        // destroyed vector (C++20 does not extend its lifetime into the loop).
+        const auto keys{MultiKeys(c.payload)};
+        for (const auto& m : keys->second) max += 3 + GetScheme(m.scheme)->max_sig_size;
         return size <= max;
     }
     default:
