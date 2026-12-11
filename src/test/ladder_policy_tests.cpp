@@ -121,7 +121,7 @@ BOOST_AUTO_TEST_CASE(fails_closed)
     Fails("!pk(@a)");                            // no inverted forms
     Fails("!void(secp256k1)");
     Fails("live(secp256k1)");                    // old name
-    Fails("multi(1,@a,@b)");                     // unknown fragment
+    Fails("template(" + std::string(64, '0') + ")"); // removed: unknown fragment
     Fails("pk(@nobody)");                        // unknown alias
     Fails("pk(" + std::string(40, 'a') + ")");   // 20-byte key fits no scheme
     Fails("pk(@a,shrincs)");                     // 32-byte key is not a SHRINCS key
