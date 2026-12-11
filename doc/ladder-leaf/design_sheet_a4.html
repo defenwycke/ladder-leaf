@@ -148,7 +148,8 @@ footer{color:var(--mute);font-size:12.5px;margin-top:22px;border-top:1px solid v
 <h2>The void contact</h2>
 <p>Add <span class="pill n">void(secp256k1)</span> to a leaf and that leaf stops working if a soft fork ever flags secp256k1. Leaves without it are never touched. Nothing is confiscated and nobody is forced: it is the owner's choice, fixed when the address is made.</p>
 <p>Move a coin once into such an output and keep spending with Schnorr; if the flag comes, the coin is already protected, with no second move in a crisis. It guards against public keys that leaked anyway (xpubs, reuse, earlier spends). Coins that never move, old or lost, are left exactly as they are.</p>
-<p>Every signature scheme has its own contact and its own flag, ready in fork 1 and switched off: <span class="pill n">void(secp256k1)</span> <span class="pill n">void(shrincs)</span> <span class="pill n">void(p521)</span> and so on for each scheme. A flag can only switch leaves off, never open one, so each is a plain soft fork that harms no one who did not ask for it.</p>
+<p>Each signature scheme in fork 1 has its own contact and its own flag, switched off until needed: <span class="pill n">void(secp256k1)</span> <span class="pill n">void(shrincs)</span> <span class="pill n">void(p521)</span>. A flag can only switch leaves off, never open one, so each is a plain soft fork that harms no one who did not ask for it. A scheme added later gets its flag the same way.</p>
+<p>Inside a leaf everything is in series: if any contact opens, the whole leaf is off. Leaves are in parallel: any one that holds can spend. So a void belongs on a leaf that relies on one scheme; a hybrid leaf needs none, because it stays safe while any of its schemes holds.</p>
 </div>
 <div class="scroll"><table>
 <thead><tr><th>Leaf</th><th>Before a flag</th><th>After secp256k1 is flagged</th></tr></thead>
@@ -158,8 +159,23 @@ footer{color:var(--mute);font-size:12.5px;margin-top:22px;border-top:1px solid v
 <tr><td>void(shrincs) + SHRINCS</td><td class="ok">spends</td><td class="ok">spends (void only once SHRINCS is flagged)</td></tr>
 <tr><td>Schnorr + SHRINCS (hybrid)</td><td class="ok">spends</td><td class="ok">spends</td></tr>
 <tr><td>Schnorr, no contact</td><td class="ok">spends</td><td class="ok">spends (owner's risk)</td></tr>
+<tr><td>void(p521) + P-521</td><td class="ok">spends</td><td class="ok">spends (void only once P-521 is flagged)</td></tr>
 </tbody>
 </table></div>
+</section>
+
+<section>
+<h2>The Core design's leaves, written as rungs</h2>
+<p>Their two leaf kinds work in Ladder Leaf as they are, using the same P-521 signatures as SHRINCSnet (BIP-340 Schnorr over P-521: 66-byte key, 132-byte signature). Measured on regtest, one input and one output, in a three-leaf tree:</p>
+<div class="scroll"><table>
+<thead><tr><th>Leaf</th><th>Their name</th><th>Spend</th></tr></thead>
+<tbody>
+<tr><td><span class="pill e">pk(P-521 key)</span></td><td>ECC leaf</td><td>155 vB</td></tr>
+<tr><td><span class="pill n">void(p521)</span> <span class="pill e">pk(P-521 key)</span></td><td>ECC leaf that shuts on a P-521 flag (in place of the tripwire)</td><td>164 vB, of which 8 is a deeper tree position</td></tr>
+<tr><td><span class="pill q">pk(SHRINCS key)</span> <span class="pill e">pk(P-521 key)</span></td><td>hybrid PQC leaf</td><td>321 vB</td></tr>
+</tbody>
+</table></div>
+<p style="margin-top:8px"><b>Open:</b> a P-521 check costs about 13.5 Schnorr checks (427 µs with OpenSSL's tuned code against 31.6 µs), but its signature is only 132 bytes. Signature checks are budgeted per witness byte, as in Tapscript, and that budget does not cover P-521 at its real cost. The weight in the code is a placeholder.</p>
 </section>
 
 <section>
@@ -169,7 +185,7 @@ footer{color:var(--mute);font-size:12.5px;margin-top:22px;border-top:1px solid v
 <div class="step"><b>2. Switched on</b>A later soft fork turns the condition on, with the usual miner signalling.</div>
 <div class="step"><b>3. Enforced</b>From then on the condition is checked. It only adds requirements, so old nodes stay in agreement.</div>
 </div>
-<p style="margin-top:8px">Tested end to end with <span class="pill n">template(hash)</span>, a CTV-style covenant: valid but not relayed before activation, enforced after. Candidates for later: covenants, more signature schemes (SLH-DSA, ML-DSA, FALCON), flags for SHRINCS or others.</p>
+<p style="margin-top:8px">Tested end to end with <span class="pill n">template(hash)</span>, a CTV-style covenant: valid but not relayed before activation, enforced after. Candidates for later: covenants, more signature schemes (SLH-DSA, ML-DSA, FALCON) with their own void flags.</p>
 </section>
 
 <section class="two">
