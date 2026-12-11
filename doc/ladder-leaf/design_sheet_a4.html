@@ -53,46 +53,9 @@ li{margin-bottom:4px;text-align:justify}
 Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of typed conditions, read like a rung of a ladder diagram: conditions in series, leaves in parallel. Two features are new. A <i>void contact</i> is an optional condition, one per signature scheme, that an owner may add to a leaf so the leaf stops working if the network later flags that scheme; leaves without it, including plain secp256k1 leaves, are never affected. A <i>batch</i> condition lets one SHRINCS signature [2] cover many inputs. The design is built on a Bitcoin Core v32.1 fork and every size below is measured on regtest.</div>
 
 <figure>
-<svg viewBox="0 0 760 330" role="img" aria-label="Figure 1: a funding output holds a Merkle root of three leaves; a spend reveals one leaf, its witness items and the control block, while the other leaves stay hidden as hashes.">
-<defs>
-<marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#111"/></marker>
-</defs>
-<!-- funding output -->
-<text x="20" y="22" font-size="13" font-style="italic">Funding transaction, output</text>
-<rect x="20" y="32" width="236" height="36" fill="none" stroke="#111"/>
-<line x1="86" y1="32" x2="86" y2="68" stroke="#111"/>
-<text x="53" y="55" font-size="14" text-anchor="middle" class="m">OP_2</text>
-<text x="171" y="55" font-size="14" text-anchor="middle" class="m">root (32 B)</text>
-<!-- tree -->
-<path d="M171 68 C171 92 390 76 390 100" fill="none" stroke="#111" stroke-dasharray="3 3" marker-end="url(#ar)"/>
-<circle cx="390" cy="110" r="9" fill="#fff" stroke="#111" stroke-width="1.4"/>
-<text x="404" y="106" font-size="12" font-style="italic">root</text>
-<line x1="390" y1="119" x2="250" y2="160" stroke="#111" stroke-width="2.4"/>
-<line x1="390" y1="119" x2="560" y2="160" stroke="#999" stroke-dasharray="4 3"/>
-<circle cx="250" cy="168" r="8" fill="#fff" stroke="#111" stroke-width="1.4"/>
-<line x1="250" y1="176" x2="150" y2="214" stroke="#111" stroke-width="2.4"/>
-<line x1="250" y1="176" x2="350" y2="214" stroke="#999" stroke-dasharray="4 3"/>
-<!-- leaves -->
-<rect x="70" y="214" width="160" height="58" fill="#fff" stroke="var(--ecc)" stroke-width="2"/>
-<text x="150" y="232" font-size="13" text-anchor="middle" font-weight="700">Leaf A (revealed)</text>
-<text x="150" y="250" font-size="12" text-anchor="middle" class="m">void(secp256k1)</text>
-<text x="150" y="265" font-size="12" text-anchor="middle" class="m" fill="var(--ecc)" style="fill:var(--ecc)">pk(Schnorr)</text>
-<rect x="290" y="214" width="120" height="58" fill="#f4f4f4" stroke="#999" stroke-dasharray="4 3"/>
-<text x="350" y="238" font-size="13" text-anchor="middle" fill="#555" style="fill:#555">Leaf B</text>
-<text x="350" y="256" font-size="12" text-anchor="middle" fill="#555" style="fill:#555">hash only</text>
-<rect x="500" y="160" width="120" height="58" fill="#f4f4f4" stroke="#999" stroke-dasharray="4 3"/>
-<text x="560" y="184" font-size="13" text-anchor="middle" fill="#555" style="fill:#555">Leaf C</text>
-<text x="560" y="202" font-size="12" text-anchor="middle" fill="#555" style="fill:#555">hash only</text>
-<!-- witness -->
-<text x="20" y="300" font-size="13" font-style="italic">Spending input, witness</text>
-<g font-size="12.5">
-<rect x="20" y="306" width="60" height="22" fill="#fff" stroke="#111"/><text x="50" y="321" text-anchor="middle" class="m">⟨⟩</text>
-<rect x="80" y="306" width="200" height="22" fill="#fff" stroke="var(--ecc)"/><text x="180" y="321" text-anchor="middle">Schnorr signature, 64 B</text>
-<rect x="280" y="306" width="130" height="22" fill="#fff" stroke="#111"/><text x="345" y="321" text-anchor="middle">leaf A, 39 B</text>
-<rect x="410" y="306" width="330" height="22" fill="#fff" stroke="#111"/><text x="575" y="321" text-anchor="middle">control block: version, 2 sibling hashes (65 B)</text>
-</g>
-</svg>
-<figcaption><b>Figure 1.</b> Anatomy of a spend. The output carries only a Merkle root. Spending reveals one leaf, one witness item per condition (the void contact takes an empty item), and the hashes needed to rebuild the root. Leaves B and C never appear on chain.</figcaption>
+<img src="social_d.png" alt="A P2MR output: a 32-byte root over a tree of four leaves. Leaf A, everyday, holds an optional void switch and a secp256k1 key and is the one spent; leaves B and C are doubles and leaf D is a triple, all hidden. The witness carries the secp256k1 signature, leaf A and two sibling hashes." style="width:100%;border:1px solid #ddd">
+<img src="social_e.png" alt="The same output after the secp256k1 void flag activates. Leaf A is off and refused by every node. The owner spends leaf B, a double of SHRINCS and secp256k1 with no switch; its witness carries both signatures, leaf B and two sibling hashes. Leaves C and D stay hidden." style="width:100%;border:1px solid #ddd;margin-top:10px">
+<figcaption><b>Figure 1.</b> One output before (top) and after (bottom) the secp256k1 void flag activates. The output carries only a Merkle root; spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root. Only leaf A carried the void switch, so only leaf A turns off. The owner then spends leaf B, whose SHRINCS signature still protects it.</figcaption>
 </figure>
 
 <figure>
