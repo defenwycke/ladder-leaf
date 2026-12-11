@@ -54,8 +54,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 
 <figure>
 <img src="social_d.png" alt="A P2MR output: a 32-byte root over a tree of four leaves. Leaf A, everyday, holds an optional void switch and a secp256k1 key and is the one spent; leaves B and C are doubles and leaf D is a triple, all hidden. The witness carries the secp256k1 signature, leaf A and two sibling hashes." style="width:100%;border:1px solid #ddd">
-<img src="social_e.png" alt="The same output after the secp256k1 void flag activates. Leaf A is off and refused by every node. The owner spends leaf B, a double of SHRINCS and secp256k1 with no switch; its witness carries both signatures, leaf B and two sibling hashes. Leaves C and D stay hidden." style="width:100%;border:1px solid #ddd;margin-top:10px">
-<figcaption><b>Figure 1.</b> One output before (top) and after (bottom) the secp256k1 void flag activates. The output carries only a Merkle root; spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root. Only leaf A carried the void switch, so only leaf A turns off. The owner then spends leaf B, whose SHRINCS signature still protects it.</figcaption>
+<figcaption><b>Figure 1.</b> Anatomy of a spend. The output carries only a Merkle root. Spending reveals one leaf, one witness item per condition, and the hashes needed to rebuild the root; the other leaves never appear on chain. Figure 4 shows the same output after the secp256k1 void flag activates.</figcaption>
 </figure>
 
 <figure>
@@ -130,7 +129,19 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 </figure>
 
 <figure>
-<svg viewBox="0 0 760 196" role="img" aria-label="Figure 4: a transaction with ten inputs under one SHRINCS key. Input 1 carries the key, one signature and a bitmap of the inputs it covers; inputs 2 to 10 carry a one-byte claim. Ten coins cost 2,421 vB with one signature each and 907 vB batched.">
+<img src="social_e.png" alt="The output of Figure 1 after the secp256k1 void flag activates. Leaf A is off and refused by every node. The owner spends leaf B, a double of SHRINCS and secp256k1 with no switch. Leaves C and D stay hidden." style="width:100%;border:1px solid #ddd">
+<figcaption><b>Figure 4.</b> The output of Figure 1 after the secp256k1 void flag activates. Only leaf A carried the void switch, so only leaf A turns off. The owner spends leaf B instead; its SHRINCS signature still protects it from anyone who can forge secp256k1.</figcaption>
+</figure>
+
+<figure>
+<img src="social_a.png" alt="The void switch is optional. Today a Schnorr path with the switch and a SHRINCS path both spend. If secp256k1 is broken, the switched Schnorr path turns off and the SHRINCS path still spends. A path without the switch keeps working as today." style="width:100%;border:1px solid #ddd">
+<figcaption><b>Figure 5.</b> The void switch is an add-on the owner chooses, one per signature type. A path without it keeps working exactly as today.</figcaption>
+</figure>
+
+
+
+<figure>
+<svg viewBox="0 0 760 196" role="img" aria-label="Figure 6: a transaction with ten inputs under one SHRINCS key. Input 1 carries the key, one signature and a bitmap of the inputs it covers; inputs 2 to 10 carry a one-byte claim. Ten coins cost 2,421 vB with one signature each and 907 vB batched.">
 <text x="20" y="18" font-size="13" font-style="italic">One transaction, ten inputs under key K</text>
 <rect x="20" y="28" width="250" height="44" fill="#fff" stroke="var(--pq)" stroke-width="1.8"/>
 <text x="145" y="46" font-size="12.5" text-anchor="middle">input 1</text>
@@ -150,11 +161,22 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 <rect x="160" y="155" width="194.8" height="14" fill="var(--pq)" style="fill:var(--pq)"/><text x="362" y="166" font-size="12.5">907 vB (−63%)</text>
 <line x1="160" y1="120" x2="160" y2="178" stroke="#111"/>
 </svg>
-<figcaption><b>Figure 4.</b> Batching. Input 1 carries the key K, one signature and a bitmap of the inputs it covers; each other input under K carries the one-byte claim <code>01</code>. Bars: consolidating ten coins, measured. With the 5,777-byte stateless signature the saving is 86% (15,134 → 2,106 vB).</figcaption>
+<figcaption><b>Figure 6.</b> Batching. Input 1 carries the key K, one signature and a bitmap of the inputs it covers; each other input under K carries the one-byte claim <code>01</code>. Bars: consolidating ten coins, measured. With the 5,777-byte stateless signature the saving is 86% (15,134 → 2,106 vB).</figcaption>
 </figure>
 
 <figure>
-<svg viewBox="0 0 770 320" role="img" aria-label="Figure 5: the single, double and triple leaf kinds and an everyday wallet, as ladder diagrams.">
+<img src="social_b.png" alt="Ten coins spent with one SHRINCS signature: 907 vB instead of 2,421 vB, 63 percent smaller." style="width:100%;border:1px solid #ddd">
+<figcaption><b>Figure 7.</b> Batching in one picture: ten coins under one key, spent with a single SHRINCS signature. Measured on regtest.</figcaption>
+</figure>
+
+
+<figure>
+<img src="social_c.png" alt="A P2MR output picks its leaves: single (SHRINCS), double (SHRINCS and P-521), triple (SHRINCS, P-521 and secp256k1), or everyday (secp256k1 with the optional void switch). Signature types: secp256k1 Schnorr 64 bytes, P-521 Schnorr 132 bytes, SHRINCS from 548 bytes." style="width:100%;border:1px solid #ddd">
+<figcaption><b>Figure 8.</b> The leaves an output can hold, and the three signature types. The void switch is an optional add-on to any leaf.</figcaption>
+</figure>
+
+<figure>
+<svg viewBox="0 0 770 320" role="img" aria-label="Figure 9: the single, double and triple leaf kinds and an everyday wallet, as ladder diagrams.">
 <g transform="translate(5 0)">
 <text x="0" y="14" font-size="13.5" font-weight="700">(a) Single</text>
 <path d="M10 30V74M370 30V74" stroke="#111" stroke-width="2.4" fill="none"/>
@@ -211,7 +233,7 @@ Ladder Leaf is a leaf version for P2MR outputs [1]. A leaf is a short list of ty
 
 
 
-<figcaption><b>Figure 5.</b> Outputs built from the same conditions. (a)–(c) The single, double and triple leaves of the Core design [5]: SHRINCS alone, with P-521, or with P-521 and secp256k1. A leaf with several schemes can only be forged if every one of them is broken, so it needs no void contact. Used alone, (c) is a cold-storage output: spent rarely, so its size hardly matters. (d) An everyday wallet: Schnorr alone for cheap daily spends, with the void contact the owner chose to add (struck through), and a double leaf that keeps working whichever scheme is flagged. The text under each diagram is the policy the prototype compiles to an address.</figcaption>
+<figcaption><b>Figure 9.</b> Outputs built from the same conditions. (a)–(c) The single, double and triple leaves of the Core design [5]: SHRINCS alone, with P-521, or with P-521 and secp256k1. A leaf with several schemes can only be forged if every one of them is broken, so it needs no void contact. Used alone, (c) is a cold-storage output: spent rarely, so its size hardly matters. (d) An everyday wallet: Schnorr alone for cheap daily spends, with the void contact the owner chose to add (struck through), and a double leaf that keeps working whichever scheme is flagged. The text under each diagram is the policy the prototype compiles to an address.</figcaption>
 </figure>
 
 <h2><span class="no">1</span>Encoding</h2>
@@ -273,7 +295,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 
 <h2><span class="no">4</span>Measurements</h2>
 <figure>
-<svg viewBox="0 0 760 236" role="img" aria-label="Figure 6: spend sizes in virtual bytes. Taproot key path 154, Ladder Schnorr leaf 173, Ladder SHRINCS leaf 334, P-521 leaf 155, SHRINCS plus P-521 leaf 321.">
+<svg viewBox="0 0 760 236" role="img" aria-label="Figure 10: spend sizes in virtual bytes. Taproot key path 154, Ladder Schnorr leaf 173, Ladder SHRINCS leaf 334, P-521 leaf 155, SHRINCS plus P-521 leaf 321.">
 <g font-size="13">
 <g class="bar"><title>Taproot key path, 1 in, 2 out: 154 vB</title><text x="300" y="30" text-anchor="end" fill="#555" style="fill:#555">Taproot key path (today), 1 in 2 out</text><rect class="v" x="312" y="18" width="184.8" height="16" fill="#bdbdbd"/><text x="503" y="31">154</text></g>
 <g class="bar"><title>Ladder, Schnorr leaf with void, 1 in, 2 out: 173 vB</title><text x="300" y="66" text-anchor="end">Schnorr leaf + void, 1 in 2 out</text><rect class="v" x="312" y="54" width="207.6" height="16" fill="#333"/><text x="526" y="67">173</text></g>
@@ -286,7 +308,7 @@ witness   = item<sup>n</sup>  leaf  control                one item per conditio
 <text x="312" y="206" text-anchor="middle">0</text><text x="432" y="206" text-anchor="middle">100</text><text x="552" y="206" text-anchor="middle">200</text><text x="672" y="206" text-anchor="middle">300</text>
 <text x="522" y="226" text-anchor="middle">virtual bytes, measured on regtest, mined</text></g>
 </svg>
-<figcaption><b>Figure 6.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
+<figcaption><b>Figure 10.</b> Spend sizes. The Schnorr leaf costs 19 vB more than a Taproot key-path spend: P2MR has no key path, in any P2MR design. The void contact adds 1 vB; each tree level adds 8 vB. The last two rows are the Core design's two leaf kinds [5] written as Ladder leaves. The SHRINCS key allows 256 signatures; a larger key signs with up to about 200 more bytes.</figcaption>
 </figure>
 
 <h2><span class="no">5</span>Open problems</h2>
