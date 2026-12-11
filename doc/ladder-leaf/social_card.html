@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ladder Leaf</title>
+<style>
+html,body{margin:0;background:#fff}
+body{width:1200px;height:675px;overflow:hidden}
+svg{display:block}
+text{font-family:"Latin Modern Roman","CMU Serif",Georgia,serif;fill:#111}
+.m{font-family:"Latin Modern Mono","CMU Typewriter Text",ui-monospace,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<svg width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="Ladder Leaf: one Bitcoin output drawn as a ladder with three rungs. Everyday: a void contact and a Schnorr key. Quantum-safe: a SHRINCS key. Shared: 2 of 3 keys. If a soft fork flags secp256k1, the void contact opens and the everyday rung stops; the SHRINCS rung still spends. One signature for ten coins: 2,421 vB down to 907 vB.">
+<rect width="1200" height="675" fill="#fff"/>
+<!-- title -->
+<text x="60" y="78" font-size="50" font-weight="700">Ladder Leaf</text>
+<text x="60" y="118" font-size="25" fill="#444" style="fill:#444">One Bitcoin output, many ways to spend it. Built for the post-quantum move.</text>
+
+<!-- ladder -->
+<g transform="translate(18 0) scale(0.86 1)">
+<g stroke="#111" fill="none">
+<line x1="90" y1="168" x2="90" y2="560" stroke-width="5"/>
+<line x1="740" y1="168" x2="740" y2="560" stroke-width="5"/>
+<!-- rung 1 -->
+<path d="M90 230H190M240 230H380M430 230H620M680 230H740" stroke-width="3"/>
+<path d="M190 206V254M240 206V254" stroke-width="3"/><path d="M182 258L248 202" stroke-width="3"/>
+<path d="M380 206V254M430 206V254" stroke="#b4441a" stroke-width="3.5"/>
+<path d="M630 206Q620 230 630 254M670 206Q680 230 670 254" stroke-width="3"/>
+<!-- rung 2 -->
+<path d="M90 360H380M430 360H620M680 360H740" stroke-width="3"/>
+<path d="M380 336V384M430 336V384" stroke="#1f56b8" stroke-width="3.5"/>
+<path d="M630 336Q620 360 630 384M670 336Q680 360 670 384" stroke-width="3"/>
+<!-- rung 3 -->
+<path d="M90 490H380M430 490H620M680 490H740" stroke-width="3"/>
+<path d="M380 466V514M430 466V514" stroke-width="3.5"/>
+<path d="M630 466Q620 490 630 514M670 466Q680 490 670 514" stroke-width="3"/>
+</g>
+</g>
+<g font-size="20" text-anchor="middle">
+<text x="203" y="290" class="m">void</text>
+<text x="366" y="290" class="m" fill="#b4441a" style="fill:#b4441a">Schnorr</text>
+<text x="366" y="420" class="m" fill="#1f56b8" style="fill:#1f56b8">SHRINCS</text>
+<text x="366" y="550" class="m">2 of 3 keys</text>
+<text x="577" y="290">spend</text><text x="577" y="420">spend</text><text x="577" y="550">spend</text>
+</g>
+<g font-size="22" font-weight="700">
+<text x="110" y="196">Everyday</text>
+<text x="110" y="326">Quantum-safe</text>
+<text x="110" y="456">Shared</text>
+</g>
+
+<!-- right column -->
+<line x1="700" y1="168" x2="700" y2="560" stroke="#ccc" stroke-width="1.5"/>
+<g font-size="22">
+<text x="736" y="196" font-weight="700">Void contact</text>
+<text x="736" y="230">If secp256k1 is ever broken, a</text>
+<text x="736" y="260">soft fork flips one flag. Every</text>
+<text x="736" y="290"><tspan class="m" font-size="20">void</tspan> contact opens: the</text>
+<text x="736" y="320">everyday rung stops, the</text>
+<text x="736" y="350">quantum-safe rung still spends.</text>
+<text x="736" y="380" fill="#555" style="fill:#555">Opt-in. Nothing is confiscated.</text>
+
+<text x="736" y="446" font-weight="700">Batching</text>
+<text x="736" y="480">Spending ten coins, in vB:</text>
+</g>
+<rect x="736" y="498" width="260" height="18" fill="#c9c9c9"/>
+<text x="1006" y="513" font-size="18">2,421 one by one</text>
+<rect x="736" y="526" width="97.4" height="18" fill="#1f56b8"/>
+<text x="843" y="541" font-size="18">907 with one signature</text>
+
+<!-- footer -->
+<line x1="60" y1="600" x2="1140" y2="600" stroke="#111" stroke-width="1"/>
+<text x="60" y="636" font-size="19" fill="#444" style="fill:#444">In series, all must hold · in parallel, any one spends · a P2MR leaf (BIP 360)</text>
+<text x="1140" y="636" font-size="19" text-anchor="end" font-weight="700">Defenwycke</text>
+</svg>
+</body>
+</html>
