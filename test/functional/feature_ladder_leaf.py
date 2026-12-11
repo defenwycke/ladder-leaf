@@ -246,6 +246,62 @@ class LadderLeafTest(BitcoinTestFramework):
         for label, vb in rows:
             self.log.info(f"    {label:<40} {vb:>4}")
 
+    # ------------------------------------------------------------------ typical wallet
+
+    def typical_wallet(self):
+        """A wallet output with three rungs: Schnorr until secp256k1 is retired, SHRINCS, and a batch
+        rung for SHRINCS consolidations. Payments are 1 input, 2 outputs (payee + change)."""
+        sk, x = self.schnorr_sk, self.schnorr_pk
+        q = ShrincsKey(b"typical wallet", bytes([SH.FXMSS_SHAPE_BALANCED, 8]))
+        def wallet_coin():
+            return Coin([("A", leaf(cond(SCHEME_LIVE, bytes([SECP256K1])), cond(SIG, bytes([SECP256K1]) + x))),
+                         ("Q", leaf(cond(SIG, bytes([SHRINCS]) + q.pk))),
+                         ("C", leaf(cond(BATCH, bytes([SHRINCS]) + sha256(q.pk))))])
+        def two_outputs(coins):
+            total = sum(c.txout.nValue for c in coins) - 30_000
+            spk = self.wallet.get_output_script()
+            return [CTxOut(total // 2, spk), CTxOut(total - total // 2, spk)]
+        rows = []
+
+        info = taproot_construct(x)
+        coin = type("Plain", (), {})()
+        coin.spk = info.scriptPubKey
+        self.fund([coin])
+        tx = self.new_tx([coin], outputs=two_outputs([coin]))
+        tx.wit.vtxinwit[0].scriptWitness.stack = [sign_schnorr(tweak_add_privkey(sk, info.tweak), TaprootSignatureHash(tx, [coin.txout], hash_type=0, input_index=0))]
+        rows.append(("Today: Taproot key path payment", self.accept(tx)))
+
+        for name, label in (("A", "Pay with Schnorr (before retirement)"), ("Q", "Pay with SHRINCS")):
+            coin = wallet_coin()
+            self.fund([coin])
+            tx = self.new_tx([coin], outputs=two_outputs([coin]))
+            m = self.sighash(tx, [coin], 0, name)
+            self.set_witness(tx, 0, coin, name, [b'', sign_schnorr(sk, m)] if name == "A" else [q.sign(m)])
+            rows.append((label, self.accept(tx)))
+
+        coins = [wallet_coin() for _ in range(20)]
+        self.fund(coins)
+        tx = self.new_tx(coins[:10])
+        bitmap = bytes([0xff, 0x03])
+        sig = q.sign(all_tx_sighash(tx, [c.txout for c in coins[:10]], 0, bitmap))
+        for i, c in enumerate(coins[:10]):
+            self.set_witness(tx, i, c, "C", [q.pk + sig + bitmap] if i == 0 else [BATCHED])
+        rows.append(("Consolidate 10 coins, batched", self.accept(tx)))
+        tx = self.new_tx(coins[10:])
+        for i, c in enumerate(coins[10:]):
+            self.set_witness(tx, i, c, "Q", [q.sign(self.sighash(tx, coins[10:], i, "Q"))])
+        rows.append(("Consolidate 10 coins, one SHRINCS signature each", self.accept(tx)))
+
+        coin = Coin([("A", leaf(cond(SIG, bytes([SECP256K1]) + x)))])  # one rung: depth zero
+        self.fund([coin])
+        tx = self.new_tx([coin], outputs=two_outputs([coin]))
+        self.set_witness(tx, 0, coin, "A", [sign_schnorr(sk, self.sighash(tx, [coin], 0, "A"))])
+        rows.append(("Single-rung pk(key) payment (depth zero)", self.accept(tx)))
+
+        self.log.info("  Typical wallet (SHRINCS balanced depth 8), mined (vbytes):")
+        for label, vb in rows:
+            self.log.info(f"    {label:<50} {vb:>5}")
+
     # ------------------------------------------------------------------ template
 
     def template_coin(self, template_hash):
@@ -352,6 +408,7 @@ class LadderLeafTest(BitcoinTestFramework):
 
         self.log.info("Before retirement and before TEMPLATE activates:")
         self.compare_everyday_sizes()
+        self.typical_wallet()
         self.check_rungs(retired=False)
         self.check_template(active=False)
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])

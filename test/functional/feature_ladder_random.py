@@ -207,6 +207,7 @@ class LadderRandomTest(LadderLeafTest):
         for n, coin in enumerate(cases):
             self.cur = coin
             r = rng.randrange(len(coin.leaves))
+            self.log.debug(f"case {n}: {coin.policy}, rung {r}")
             tx, conds = self.build_spend(coin, r)
             for label, bad in self.mutations(rng, coin, r, conds):  # signs once more, plus timelock variants
                 self.must_fail(label, bad)
