@@ -155,7 +155,8 @@ class LadderLeafTest(BitcoinTestFramework):
                 assert_equal(n.getbestblockhash(), block.hash_hex)
             else:
                 assert r is not None, f"node {n.index} accepted a block it should reject"
-                if reason:
+                # A node that already got the block from its peer answers "duplicate-invalid".
+                if reason and r != "duplicate-invalid":
                     assert reason in r, (reason, r)
 
     def status(self, name):
