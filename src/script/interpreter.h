@@ -164,13 +164,10 @@ enum class script_verify_flag_name : uint8_t {
 
     // Ladder Leaf: P2MR leaf version 0xc6 holds a rung of typed conditions. Regtest only, like P2MR.
     SCRIPT_VERIFY_LADDER_LEAF,
-    // Ladder Leaf: a signature scheme is flagged; leaves with void(scheme) are void (one deployment
-    // per scheme, ladder_void_<scheme>).
+    // Ladder Leaf: a signature scheme is flagged; leaves with void(scheme) are void (deployments
+    // ladder_void_secp256k1, ladder_void_shrincs, ladder_void_p521).
     SCRIPT_VERIFY_LADDER_VOID_SECP256K1,
     SCRIPT_VERIFY_LADDER_VOID_SHRINCS,
-    SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S,
-    SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44,
-    SCRIPT_VERIFY_LADDER_VOID_FALCON_512,
     SCRIPT_VERIFY_LADDER_VOID_P521,
     // Ladder Leaf: the reserved TEMPLATE condition is active (versionbits deployment ladder_template).
     SCRIPT_VERIFY_LADDER_TEMPLATE,
@@ -409,6 +406,12 @@ public:
         return false;
     }
 
+    //! Ladder Leaf: a P-521 Schnorr signature (optional trailing hashtype byte) of the BIP342 message.
+    virtual bool CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
+    {
+        return false;
+    }
+
     //! Ladder Leaf TEMPLATE: whether the spending transaction's BIP119 default template hash for
     //! this input equals `hash`.
     virtual bool CheckTemplateHash(std::span<const unsigned char> hash) const
@@ -492,6 +495,7 @@ public:
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    bool CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckTemplateHash(std::span<const unsigned char> hash) const override;
     bool CheckBatchSignature(std::span<const unsigned char> sig, std::span<const unsigned char> batch_key, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     BatchRecord* GetBatchRecord() const override;
@@ -528,6 +532,11 @@ public:
     bool CheckLadderPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
     {
         return m_checker.CheckLadderPQSignature(sig, pubkey, execdata, serror);
+    }
+
+    bool CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    {
+        return m_checker.CheckLadderP521Signature(sig, pubkey, execdata, serror);
     }
 
     bool CheckTemplateHash(std::span<const unsigned char> hash) const override

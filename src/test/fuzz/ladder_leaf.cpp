@@ -184,7 +184,6 @@ FUZZ_TARGET(ladder_leaf)
     if (d.ok) assert(r.ok);
     // Flagging any set of schemes is a soft fork: it only ever voids rungs.
     static constexpr script_verify_flag_name VOIDS[]{SCRIPT_VERIFY_LADDER_VOID_SECP256K1, SCRIPT_VERIFY_LADDER_VOID_SHRINCS,
-        SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S, SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44, SCRIPT_VERIFY_LADDER_VOID_FALCON_512,
         SCRIPT_VERIFY_LADDER_VOID_P521};
     script_verify_flags voids{};
     for (const auto f : VOIDS) {

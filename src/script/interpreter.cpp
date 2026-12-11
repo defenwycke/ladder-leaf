@@ -7,6 +7,7 @@
 
 #include <crypto/ripemd160.h>
 #include <crypto/sha1.h>
+#include <crypto/p521.h>
 #include <crypto/sha256.h>
 #include <prevector.h>
 #include <pubkey.h>
@@ -1958,6 +1959,28 @@ bool GenericTransactionSignatureChecker<T>::CheckLadderPQSignature(std::span<con
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckLadderP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    // Ladder Leaf SIG(P521): a 132-byte BIP-340-style signature over P-521, optionally followed by
+    // a hashtype byte (as in BIP341), of the same message a Schnorr signature in the leaf signs.
+    uint8_t hashtype{SIGHASH_DEFAULT};
+    if (sig.size() == p521::SIGNATURE_SIZE + 1) {
+        hashtype = sig.back();
+        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        sig = sig.first(p521::SIGNATURE_SIZE);
+    } else if (sig.size() != p521::SIGNATURE_SIZE) {
+        return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
+    }
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    uint256 sighash;
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
+        return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+    }
+    if (!p521::VerifySchnorr(pubkey, sighash, sig)) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
+    return true;
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckTemplateHash(std::span<const unsigned char> hash) const
 {
     // BIP119 DefaultCheckTemplateVerifyHash: single SHA256 over version, locktime, the scriptSigs
@@ -2560,9 +2583,6 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(LADDER_LEAF),
         FLAG_NAME(LADDER_VOID_SECP256K1),
         FLAG_NAME(LADDER_VOID_SHRINCS),
-        FLAG_NAME(LADDER_VOID_SLH_DSA_128S),
-        FLAG_NAME(LADDER_VOID_ML_DSA_44),
-        FLAG_NAME(LADDER_VOID_FALCON_512),
         FLAG_NAME(LADDER_VOID_P521),
         FLAG_NAME(LADDER_TEMPLATE),
         FLAG_NAME(DISCOURAGE_LADDER_RESERVED),

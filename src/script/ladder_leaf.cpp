@@ -5,6 +5,7 @@
 #include <script/ladder_leaf.h>
 
 #include <crypto/sha256.h>
+#include <crypto/p521.h>
 #include <crypto/shrincs.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
@@ -114,9 +115,6 @@ bool SchemeFlagged(uint8_t scheme, script_verify_flags flags)
     switch (scheme) {
     case SECP256K1: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SECP256K1);
     case SHRINCS: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SHRINCS);
-    case SLH_DSA_128S: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S);
-    case ML_DSA_44: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44);
-    case FALCON_512: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_FALCON_512);
     case P521: return bool(flags & SCRIPT_VERIFY_LADDER_VOID_P521);
     default: return false;
     }
@@ -139,7 +137,7 @@ std::optional<SchemeInfo> GetScheme(uint8_t scheme)
     case SLH_DSA_128S: return SchemeInfo{32, 7856 + 1, true};
     case ML_DSA_44: return SchemeInfo{1312, 2420 + 1, true};
     case FALCON_512: return SchemeInfo{897, 752 + 1, true};
-    case P521: return SchemeInfo{67, 132 + 1, true};
+    case P521: return SchemeInfo{p521::PUBKEY_SIZE, p521::SIGNATURE_SIZE + 1, false};
     default: return std::nullopt;
     }
 }
@@ -202,6 +200,9 @@ bool ExecuteLeaf(std::span<const std::vector<unsigned char>> stack, std::span<co
             if (c.payload[0] == SECP256K1) {
                 if (!Charge(execdata, WEIGHT_SCHNORR, serror)) return false;
                 if (!checker.CheckSchnorrSignature(item, key, SigVersion::TAPSCRIPT, execdata, serror)) return false;
+            } else if (c.payload[0] == P521) {
+                if (!Charge(execdata, WEIGHT_P521, serror)) return false;
+                if (!checker.CheckLadderP521Signature(item, key, execdata, serror)) return false;
             } else { // SHRINCS
                 if (item.empty() || !Charge(execdata, ShrincsWeight(item[0]), serror)) return false;
                 if (!checker.CheckLadderPQSignature(item, key, execdata, serror)) return false;

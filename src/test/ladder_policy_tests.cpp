@@ -10,6 +10,8 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
+
 #include <map>
 #include <string>
 #include <vector>
@@ -97,6 +99,13 @@ BOOST_AUTO_TEST_CASE(normal_form)
     Compile("template(" + std::string(64, '1') + ")", ALIASES, /*allow_reserved=*/true);
     Compile("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)", ALIASES, /*allow_reserved=*/true);
     Compile("and(void(slh_dsa_128s),pk(@a))");
+    // P-521 is active: a 66-byte key implies it, and it round-trips without the scheme name.
+    const std::string p521_key{HexStr(Key(0x52, 66))};
+    const auto p521{Compile("or(pk(" + p521_key + "),and(void(p521),pk(" + p521_key + ")),and(pk(@pq),pk(" + p521_key + ")))")};
+    BOOST_CHECK_EQUAL(p521.leaves.size(), 3U);
+    // A one-condition leaf is n=1, SIG, length 67, then the scheme byte.
+    BOOST_CHECK(std::ranges::any_of(p521.leaves, [](const auto& l) { return l.size() == 70 && l[1] == ladder::SIG && l[3] == ladder::P521; }));
+    BOOST_CHECK(Compile(ladder::Decompile(p521.leaves), {}).leaves == p521.leaves);
     // Whitespace is allowed.
     Compile("or( pk(@a) ,\n pk(@pq) )");
 }

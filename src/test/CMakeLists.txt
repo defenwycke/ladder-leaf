@@ -80,6 +80,7 @@ add_executable(test_bitcoin
   p2mr_vector_tests.cpp
   pcp_tests.cpp
   pqsig_tests.cpp
+  p521_tests.cpp
   shrincs_tests.cpp
   ladder_leaf_tests.cpp
   ladder_policy_tests.cpp
@@ -159,6 +160,7 @@ target_json_data_sources(test_bitcoin
   data/p2mr_pqc_construction.json
   data/p2mr_spending.json
   data/script_tests.json
+  data/p521_schnorr_vectors.json
   data/shrincs_vectors.json
   data/shrincs_sign_vectors.json
   data/sighash.json

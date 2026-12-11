@@ -25,6 +25,7 @@ from test_framework.blocktools import add_witness_commitment, create_block, crea
 from test_framework.key import compute_xonly_pubkey, sign_schnorr, tweak_add_privkey
 from test_framework.messages import COutPoint, CTransaction, CTxIn, CTxInWitness, CTxOut, ser_string
 from test_framework.script import CScript, LEAF_VERSION_TAPSCRIPT, OP_1, OP_2, OP_CHECKSIG, OP_FALSE, TaggedHash, TaprootSignatureHash, taproot_construct
+from test_framework import p521_schnorr as P521S
 from test_framework import shrincs as SH
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -32,7 +33,7 @@ from test_framework.wallet import MiniWallet
 
 LEAF_VERSION = 0xc6
 SIG, BATCH, OLDER, AFTER, SHA256, SCHEME_VOID, TEMPLATE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10
-SECP256K1, SHRINCS = 0x01, 0x02
+SECP256K1, SHRINCS, P521 = 0x01, 0x02, 0x06
 BATCHED = b'\x01'
 VOID_ERR = "Ladder rung is void"
 VB = "-vbparams={}:0:9999999999:0"
@@ -104,7 +105,7 @@ class LadderLeafTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
-        deployments = [VB.format("ladder_void_secp256k1"), VB.format("ladder_template")]
+        deployments = [VB.format("ladder_void_secp256k1"), VB.format("ladder_void_p521"), VB.format("ladder_template")]
         self.extra_args = [deployments, deployments + ["-par=1"]]
 
     # ------------------------------------------------------------------ helpers
@@ -200,6 +201,46 @@ class LadderLeafTest(BitcoinTestFramework):
             for t in (txb, txh):
                 self.accept(t)
             self.log.info("  rung A void: refused by mempool and in a block; B and hybrid spend")
+
+    # ------------------------------------------------------------------ the Core design's leaves
+
+    def core_design_coin(self):
+        """The Core design's two leaf kinds, as Ladder rungs: E = P-521 alone (their ECC leaf),
+        Q = SHRINCS + P-521 (their hybrid PQC leaf). EV = E with void(p521), to show the contact."""
+        k = bytes([P521]) + self.p521_pk
+        return Coin([
+            ("E", leaf(cond(SIG, k))),
+            ("EV", leaf(cond(SCHEME_VOID, bytes([P521])), cond(SIG, k))),
+            ("Q", leaf(cond(SIG, bytes([SHRINCS]) + self.pq.pk), cond(SIG, k))),
+        ])
+
+    def spend_core_design(self, coin, name):
+        tx = self.new_tx([coin])
+        m = self.sighash(tx, [coin], 0, name)
+        sig = lambda: P521S.sign(self.p521_sk, m)
+        items = {"E": lambda: [sig()], "EV": lambda: [b'', sig()], "Q": lambda: [self.pq.sign(m), sig()]}[name]()
+        self.set_witness(tx, 0, coin, name, items)
+        return tx
+
+    def check_core_design(self, flagged):
+        coins = [self.core_design_coin() for _ in range(3)]
+        self.fund(coins)
+        txe, txev, txq = (self.spend_core_design(c, n) for c, n in zip(coins, ("E", "EV", "Q")))
+        if not flagged:
+            sizes = {n: self.accept(t) for n, t in (("E", txe), ("EV", txev), ("Q", txq))}
+            self.log.info(f"  P-521 leaf {sizes['E']} vB, with void(p521) {sizes['EV']} vB, SHRINCS + P-521 hybrid {sizes['Q']} vB")
+            # A P-521 signature that does not verify is refused.
+            bad_coin = self.core_design_coin()
+            self.fund([bad_coin])
+            bad = self.spend_core_design(bad_coin, "E")
+            bad.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(132)
+            self.reject(bad, "Invalid Schnorr signature")
+        else:
+            self.reject(txev, VOID_ERR)
+            self.mine_block([txev], accept=False, reason=VOID_ERR)
+            for t in (txe, txq):
+                self.accept(t)
+            self.log.info("  void(p521) leaf refused; the P-521 leaf without the contact and the hybrid still spend")
 
     # ------------------------------------------------------------------ everyday sizes
 
@@ -392,6 +433,8 @@ class LadderLeafTest(BitcoinTestFramework):
         self.schnorr_sk = sha256(b"ladder leaf schnorr")
         self.schnorr_pk = compute_xonly_pubkey(self.schnorr_sk)[0]
         self.pq = ShrincsKey(b"everyday pq", bytes([SH.FXMSS_SHAPE_UNBALANCED, 16]))
+        self.p521_sk = int.from_bytes(hashlib.sha512(b"ladder leaf p521").digest(), "big") % P521S.N
+        self.p521_pk = P521S.pubkey(self.p521_sk)
 
         self.log.info("compileladderpolicy builds the same output as the hand-built rungs")
         policy = "or(and(void(secp256k1),pk(@x)),pk(@pq),and(pk(@x),pk(@pq)))"
@@ -409,6 +452,7 @@ class LadderLeafTest(BitcoinTestFramework):
         self.compare_everyday_sizes()
         self.typical_wallet()
         self.check_rungs(flagged=False)
+        self.check_core_design(flagged=False)
         self.check_template(active=False)
         self.check_batching([1, 2, 5, 10] if self.options.measure else [3])
 
@@ -434,6 +478,8 @@ class LadderLeafTest(BitcoinTestFramework):
 
         self.log.info("After secp256k1 is flagged:")
         self.check_rungs(flagged=True)
+        assert_equal(self.status("ladder_void_p521"), "active")
+        self.check_core_design(flagged=True)
         self.check_template(active=True)
 
 

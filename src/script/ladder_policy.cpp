@@ -176,6 +176,7 @@ public:
                 if (!scheme) {
                     if (key->size() == 32) scheme = SECP256K1;
                     else if (key->size() == 48) scheme = SHRINCS;
+                    else if (key->size() == 66) scheme = P521;
                 }
                 const auto info{scheme ? GetScheme(*scheme) : std::nullopt};
                 if (!info || info->key_size != key->size()) {
@@ -404,7 +405,7 @@ std::string Decompile(std::span<const std::vector<unsigned char>> leaves, const 
             const auto& pl{c.payload};
             switch (c.type) {
             case SIG: {
-                const bool implied{(pl[0] == SECP256K1 && pl.size() == 33) || (pl[0] == SHRINCS && pl.size() == 49)};
+                const bool implied{(pl[0] == SECP256K1 && pl.size() == 33) || (pl[0] == SHRINCS && pl.size() == 49) || (pl[0] == P521 && pl.size() == 67)};
                 parts.push_back("pk(" + Hex(pl.subspan(1), aliases_by_hex) + (implied ? "" : "," + std::string{SchemeName(pl[0])}) + ")");
                 break;
             }

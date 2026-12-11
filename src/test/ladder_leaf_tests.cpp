@@ -171,8 +171,7 @@ BOOST_AUTO_TEST_CASE(void_contact)
     // Every scheme has its own flag, and a flag voids only its own scheme's contact.
     const std::pair<uint8_t, script_verify_flags> flags[]{
         {ladder::SECP256K1, SCRIPT_VERIFY_LADDER_VOID_SECP256K1}, {ladder::SHRINCS, SCRIPT_VERIFY_LADDER_VOID_SHRINCS},
-        {ladder::SLH_DSA_128S, SCRIPT_VERIFY_LADDER_VOID_SLH_DSA_128S}, {ladder::ML_DSA_44, SCRIPT_VERIFY_LADDER_VOID_ML_DSA_44},
-        {ladder::FALCON_512, SCRIPT_VERIFY_LADDER_VOID_FALCON_512}, {ladder::P521, SCRIPT_VERIFY_LADDER_VOID_P521},
+        {ladder::P521, SCRIPT_VERIFY_LADDER_VOID_P521},
     };
     for (const auto& [scheme, flag] : flags) {
         const valtype contact{Leaf({Cond(ladder::SCHEME_VOID, {scheme})})};
@@ -182,6 +181,8 @@ BOOST_AUTO_TEST_CASE(void_contact)
             if (other != scheme) CHECK_ERR(Spend{contact}.Run({{}}, BASE | other_flag), SCRIPT_ERR_OK);
         }
     }
+    // A scheme with no flag yet (reserved ones) holds: a later soft fork can add its flag.
+    CHECK_ERR(Spend{Leaf({Cond(ladder::SCHEME_VOID, {ladder::FALCON_512})})}.Run({{}}, flagged), SCRIPT_ERR_OK);
 }
 
 BOOST_AUTO_TEST_CASE(reserved_conditions_are_soft_fork_slots)
