@@ -52,6 +52,41 @@ std::map<std::string, std::string> ByHex()
 
 BOOST_FIXTURE_TEST_SUITE(ladder_policy_tests, BasicTestingSetup)
 
+BOOST_AUTO_TEST_CASE(void_needs_an_exit)
+{
+    const std::string H(64, 'e');
+    // An exit must need a signature: a hash lock or a timelock alone is no way out for the owner.
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),sha256(" + H + "))").find("no exit rung") != std::string::npos);
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),after(500000))").find("no exit rung") != std::string::npos);
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(older(144),sha256(" + H + ")))").find("no exit rung") != std::string::npos);
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(void(p521),pk(@pq)))").find("no exit rung") != std::string::npos);
+    // A rung with no condition other than void() is not an exit either.
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(void(shrincs),multi(1,@pq,@heir)))").find("no exit rung") != std::string::npos);
+
+    // Exits that need a SHRINCS signature: no warning.
+    for (const std::string& ok : std::vector<std::string>{"or(and(void(secp256k1),pk(@a)),pk(@pq))",
+                                  "or(and(void(secp256k1),pk(@a)),and(pk(@b),pk(@pq)))",
+                                  "or(and(void(secp256k1),pk(@a)),and(older(144),pk(@pq)))",
+                                  "or(and(void(secp256k1),pk(@a)),batch(@pq))",
+                                  "or(and(void(secp256k1),pk(@a)),multi(2,@b,@pq,@heir))",
+                                  "or(and(void(secp256k1),pk(@a)),pk(@b),pk(@pq))"}) {
+        BOOST_CHECK_MESSAGE(Compile(ok).warnings.empty(), ok);
+    }
+    // Exits that elliptic-curve keys alone can sign: compiles, with a warning.
+    const std::string p521_key{HexStr(Key(0x52, 66))};
+    for (const std::string& warn : std::vector<std::string>{"or(and(void(secp256k1),pk(@a)),pk(@b))",
+                                    "or(and(void(secp256k1),pk(@a)),and(pk(@b),pk(" + p521_key + ")))",
+                                    "or(and(void(secp256k1),pk(@a)),multi(1,@b,@pq))",
+                                    "or(and(void(secp256k1),pk(@a)),multi(2,@a,@b,@pq))",
+                                    "or(and(void(shrincs),pk(@pq)),and(pk(@a),sha256(" + H + ")))"}) {
+        const auto c{Compile(warn)};
+        BOOST_CHECK_MESSAGE(c.warnings.size() == 1 && c.warnings[0].find("elliptic-curve keys alone") != std::string::npos, warn);
+    }
+    // No void contact anywhere: the owner made no switch choice, so no exit rule and no warning.
+    BOOST_CHECK(Compile("pk(@a)").warnings.empty());
+    BOOST_CHECK(Compile("or(pk(@a),sha256(" + H + "))").warnings.empty());
+}
+
 BOOST_AUTO_TEST_CASE(rungs_and_round_trip)
 {
     // Everyday Schnorr until secp256k1 is flagged, two PQ keys and a hybrid.
@@ -94,9 +129,9 @@ BOOST_AUTO_TEST_CASE(normal_form)
     BOOST_CHECK(Compile(hashed, {}).leaves == by_key.leaves);
     // A reserved scheme is not a key: pk() refuses it outright. void() of a reserved scheme is a plain restriction.
     BOOST_CHECK(Fails("pk(" + HexStr(Key(0x33, 32)) + ",slh_dsa_128s)").find("reserved") != std::string::npos);
-    // A floor is required: an output where every rung carries void could be locked for good.
-    BOOST_CHECK(Fails("and(void(secp256k1),pk(@a))").find("keep at least one rung") != std::string::npos);
-    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(void(shrincs),pk(@pq)))").find("keep at least one rung") != std::string::npos);
+    // An exit is required: an output where every rung carries void could be locked for good.
+    BOOST_CHECK(Fails("and(void(secp256k1),pk(@a))").find("no exit rung") != std::string::npos);
+    BOOST_CHECK(Fails("or(and(void(secp256k1),pk(@a)),and(void(shrincs),pk(@pq)))").find("no exit rung") != std::string::npos);
     BOOST_CHECK_EQUAL(Compile("or(and(void(secp256k1),pk(@a)),and(pk(@a),pk(@pq)))").leaves.size(), 2U);
     // multi(k, keys): one leaf instead of one per combination; mixed schemes; round trip.
     const auto m{Compile("multi(2,@a,@pq," + HexStr(Key(0x52, 66)) + ")")};

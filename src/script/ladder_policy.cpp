@@ -67,6 +67,60 @@ Bytes Encode(uint8_t type, const Bytes& payload)
     return c;
 }
 
+/** Strip a condition's type byte and CompactSize length; empty on a malformed condition. */
+std::span<const unsigned char> Payload(const Bytes& c)
+{
+    if (c.size() < 2) return {};
+    size_t hdr{2};
+    if (c[1] == 0xfd) hdr = 4;
+    else if (c[1] > 0xfd) return {};
+    if (c.size() < hdr) return {};
+    return std::span{c}.subspan(hdr);
+}
+
+bool RungHasVoid(const std::vector<Bytes>& rung)
+{
+    return std::any_of(rung.begin(), rung.end(), [](const auto& c) { return !c.empty() && c[0] == SCHEME_VOID; });
+}
+
+/** True if the rung needs at least one signature by a scheme that verifies today (not reserved). */
+bool RungNeedsSignature(const std::vector<Bytes>& rung)
+{
+    return std::any_of(rung.begin(), rung.end(), [](const auto& c) {
+        if (c.empty()) return false;
+        const auto p{Payload(c)};
+        if (p.empty()) return false;
+        if (c[0] == SIG || c[0] == BATCH) {
+            const auto info{GetScheme(p[0])};
+            return info && !info->reserved;
+        }
+        return c[0] == MULTI;
+    });
+}
+
+/** True if every way to satisfy the rung needs a SHRINCS signature, so elliptic-curve keys alone
+ *  cannot spend it. */
+bool RungNeedsShrincs(const std::vector<Bytes>& rung)
+{
+    return std::any_of(rung.begin(), rung.end(), [](const auto& c) {
+        if (c.empty()) return false;
+        const auto p{Payload(c)};
+        if (p.empty()) return false;
+        if (c[0] == SIG || c[0] == BATCH) return p[0] == SHRINCS;
+        if (c[0] != MULTI) return false;
+        // multi(k, ...): needs a SHRINCS key when fewer than k keys are elliptic-curve keys.
+        const size_t k{p[0]};
+        size_t ec{0};
+        for (size_t i = 1; i < p.size();) {
+            const auto info{GetScheme(p[i])};
+            if (!info) return false;
+            if (p[i] != SHRINCS) ++ec;
+            i += 1 + info->key_size;
+        }
+        return ec < k;
+    });
+}
+
 /** A recursive-descent parser that produces the policy's disjunctive normal form directly. */
 class Parser
 {
@@ -391,15 +445,31 @@ std::optional<CompiledPolicy> CompilePolicy(std::string_view policy, const std::
         error = p.error;
         return std::nullopt;
     }
-    // Keep a floor: if every rung carried a void contact, flags could switch off every way to spend
-    // and the coins would be lost for good. At least one rung must have none.
-    if (std::all_of(dnf->begin(), dnf->end(), [](const auto& rung) {
-            return std::any_of(rung.begin(), rung.end(), [](const auto& c) { return !c.empty() && c[0] == SCHEME_VOID; });
-        })) {
-        error = "every rung has a void contact: flags could lock the coins for good; keep at least one rung without one";
-        return std::nullopt;
+    std::vector<std::string> warnings;
+    // Keep an exit: if every rung carried a void contact, flags could switch off every way to spend
+    // and the coins would be lost for good. Nodes cannot check this (unspent leaves stay hidden), so
+    // the compiler does. An exit is a rung with no void contact that needs a signature: a rung of only
+    // hash locks or timelocks is not a way out for the owner.
+    const bool has_void{std::any_of(dnf->begin(), dnf->end(), [](const auto& rung) { return RungHasVoid(rung); })};
+    if (has_void) {
+        bool exit{false}, pq_exit{false};
+        for (const auto& rung : *dnf) {
+            if (RungHasVoid(rung) || !RungNeedsSignature(rung)) continue;
+            exit = true;
+            pq_exit |= RungNeedsShrincs(rung);
+        }
+        if (!exit) {
+            error = "no exit rung: every rung that needs a signature has a void contact, so flags could lock the coins for good; "
+                    "keep at least one rung with a signature and no void contact";
+            return std::nullopt;
+        }
+        if (!pq_exit) {
+            warnings.emplace_back("every exit rung (no void contact) can be signed with elliptic-curve keys alone; "
+                                  "if those curves break, a thief can spend through it. Add a SHRINCS key to an exit rung");
+        }
     }
     CompiledPolicy out;
+    out.warnings = std::move(warnings);
     std::vector<uint256> hashes;
     for (const auto& rung : *dnf) {
         if (rung.size() > MAX_CONDITIONS) {

@@ -384,6 +384,10 @@ static RPCMethod compileladderpolicy()
                                 {RPCResult::Type::STR_HEX, "control", "The P2MR control block for this leaf"},
                             }},
                     }},
+                {RPCResult::Type::ARR, "warnings", /*optional=*/true, "Risks the policy allows but the owner should know about",
+                    {
+                        {RPCResult::Type::STR, "", "A warning"},
+                    }},
             }},
         RPCExamples{
             HelpExampleCli("compileladderpolicy", "\"or(and(void(secp256k1),pk(@a)),pk(@pq))\" '{\"a\":\"<32-byte key>\",\"pq\":\"<48-byte key>\"}'")
@@ -418,6 +422,11 @@ static RPCMethod compileladderpolicy()
             result.pushKV("scriptPubKey", HexStr(compiled->script_pubkey));
             result.pushKV("address", EncodeDestination(WitnessUnknown{2, std::vector<unsigned char>(compiled->root.begin(), compiled->root.end())}));
             result.pushKV("leaves", std::move(leaves));
+            if (!compiled->warnings.empty()) {
+                UniValue w{UniValue::VARR};
+                for (const auto& s : compiled->warnings) w.push_back(s);
+                result.pushKV("warnings", std::move(w));
+            }
             return result;
         },
     };
