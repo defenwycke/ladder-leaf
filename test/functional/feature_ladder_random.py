@@ -206,7 +206,7 @@ class LadderRandomTest(LadderLeafTest):
             try:
                 compiled = node.compileladderpolicy(policy, aliases)
             except JSONRPCException as e:
-                # The compiler refuses outputs where every rung has a void contact (no floor).
+                # The compiler refuses outputs with a void contact but no exit rung (no void, needs a signature).
                 assert "keep at least one rung" in e.error["message"], e.error
                 continue
             if len(compiled["leaves"]) > 8 or any(len(parse_leaf(bytes.fromhex(l["leaf"]))) > 8 for l in compiled["leaves"]):

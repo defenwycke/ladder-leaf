@@ -44,11 +44,17 @@ struct CompiledPolicy {
     std::vector<std::vector<unsigned char>> controls; //!< P2MR control block for each leaf
     uint256 root;                                     //!< the P2MR Merkle root
     CScript script_pubkey;                            //!< OP_2 <root>
+    std::vector<std::string> warnings;                //!< risks the compiler allows but the owner should see
 };
 
 /** Compile a policy. Fails closed: unknown names, wrong key sizes, a key of a scheme the condition
  *  cannot use, a rung over MAX_CONDITIONS, more than MAX_POLICY_RUNGS rungs, and anything
  *  ParseLeaf would reject all return nullopt with `error` set.
+ *
+ *  If any rung has a void contact, at least one rung must be an exit: no void contact and at least
+ *  one signature by an active scheme. Otherwise flags could switch off every way to spend. Nodes
+ *  cannot enforce this (unspent leaves stay hidden), so wallets must. If no exit rung needs a
+ *  SHRINCS signature, the output compiles with a warning.
  *
  *  Reserved items (a pk() with a reserved scheme) are refused unless allow_reserved:
  *  until a soft fork activates them, a rung holding one can be spent by anyone. */
